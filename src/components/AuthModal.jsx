@@ -15,6 +15,7 @@ export default function AuthModal({ open, onClose }) {
   const [declared100Yard, setDeclared100Yard] = useState(false)
   const [step, setStep] = useState('phone')
   const [otp, setOtp] = useState('')
+  const [fallbackOtp, setFallbackOtp] = useState(false)
   const [confirmation, setConfirmation] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -33,8 +34,10 @@ export default function AuthModal({ open, onClose }) {
     try {
       const res = await requestOtp(phone)
       setConfirmation(res.confirmation || null)
+      setFallbackOtp(res.fallback === true)
       setStep('otp')
-      if (res.demo) showToast(`Demo Mode — OTP: ${res.code}`)
+      if (res.demo && res.fallback) showToast('Firebase SMS band hai (free plan) — Demo OTP 123456 se login karein.')
+      else if (res.demo) showToast(`Demo Mode — OTP: ${res.code}`)
     } catch (e) {
       setError(e.message || 'OTP bhejne mein dikkat aayi.')
     } finally {
@@ -108,6 +111,11 @@ export default function AuthModal({ open, onClose }) {
             ) : (
               <div className="mt-4 space-y-3">
                 <p className="text-sm text-slate-600 dark:text-slate-300">+91 {phone} par OTP bheja gaya hai.</p>
+                {fallbackOtp && (
+                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+                    Firebase SMS free plan par band hai, isliye Demo OTP <b>123456</b> daalein — login hote hi catalog aur orders Live Mode (Firestore) par chalenge.
+                  </p>
+                )}
                 <input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" placeholder="6-digit OTP" className="w-full rounded-xl border border-slate-300 px-3 py-3 text-center text-xl font-extrabold tracking-[0.4em] dark:border-white/20 dark:bg-white/5 dark:text-white" />
                 {error && <p className="text-sm font-semibold text-red-600">{error}</p>}
                 <button onClick={doVerify} disabled={busy} className="w-full rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white disabled:opacity-50">

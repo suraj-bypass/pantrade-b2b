@@ -355,14 +355,26 @@ export function StoreProvider({ children }) {
   }, [state.session])
 
   // --- auth ---
-  // Demo OTP: code is 123456, shown clearly in the UI as Demo Mode.
+  // Live Mode: real Firebase SMS OTP. If Firebase refuses to send SMS
+  // (billing-not-enabled on the free Spark plan, operation-not-allowed,
+  // or quota exhausted), fall back to the demo OTP 123456 so retailers
+  // can still log in — catalog/orders stay on Firestore (Live Mode).
+  // The fallback is surfaced to the user in AuthModal (res.fallback).
   const requestOtp = useCallback(async (phone) => {
     if (DEMO_MODE) return { demo: true, code: DEMO_OTP }
-    const { auth } = await loadFirebase()
-    const { RecaptchaVerifier, signInWithPhoneNumber } = await import('firebase/auth')
-    const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', { size: 'invisible' })
-    const confirmation = await signInWithPhoneNumber(auth, `+91${phone}`, verifier)
-    return { demo: false, confirmation }
+    try {
+      const { auth } = await loadFirebase()
+      const { RecaptchaVerifier, signInWithPhoneNumber } = await import('firebase/auth')
+      const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', { size: 'invisible' })
+      const confirmation = await signInWithPhoneNumber(auth, `+91${phone}`, verifier)
+      return { demo: false, confirmation }
+    } catch (e) {
+      const code = String(e?.code || '')
+      const smsBlocked = code === 'auth/billing-not-enabled' || code === 'auth/operation-not-allowed' || code === 'auth/quota-exceeded' || code === 'auth/invalid-phone-number'
+      if (!smsBlocked) throw e
+      try { window.grecaptcha?.reset?.() } catch { /* ignore */ }
+      return { demo: true, code: DEMO_OTP, fallback: true, reason: code }
+    }
   }, [])
 
   const verifyOtp = useCallback(async (phone, code, confirmation, profile) => {
