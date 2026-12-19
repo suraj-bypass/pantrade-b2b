@@ -223,7 +223,9 @@ export function StoreProvider({ children }) {
                 const data = d.data()
                 return field === 'products' ? { id: d.id, ...stripCost(data) } : { id: d.id, ...data }
               })
-              setState((s) => ({ ...s, [field]: rows.length || field === 'orders' ? rows : rows }))
+              // Empty Firestore `products` (not seeded yet) must NOT blank
+              // the catalog — keep the seed products until seeding lands.
+              setState((s) => ({ ...s, [field]: rows.length || field !== 'products' ? rows : s.products }))
               setFbLive(true)
             }, () => setFbLive(false))
           } catch {
