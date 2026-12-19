@@ -1,0 +1,48 @@
+// PanTrade B2B — Firestore security rules (Firebase v10, Firestore).
+// Retailers read the catalogue and their own orders; only admins (retailer
+// docs with isAdmin == true) can write products, update order status, or
+// approve tobacco access. Deploy with: firebase deploy --only firestore:rules
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && get(/databases/$(database)/documents/retailers/$(request.auth.uid)).data.isAdmin == true;
+    }
+    function isOwnerOfRetailer(id) { return signedIn() && request.auth.uid == id; }
+
+    match /products/{id} {
+      allow read: if true;
+      // Defence in depth: a product doc must NEVER carry purchaseCost —
+      // owner costs live only in /admin_costs. Any write containing the
+      // field is rejected, so even a buggy client cannot leak it.
+      allow create, update: if isAdmin() && !('purchaseCost' in request.resource.data);
+      allow delete: if isAdmin();
+    }
+    // Owner purchase costs — STRICTLY admin-only. Retailers (even signed-in)
+    // cannot read or write these docs; only admins can. The retailer app
+    // never subscribes to this collection.
+    match /admin_costs/{id} {
+      allow read, write: if isAdmin();
+    }
+    match /orders/{id} {
+      // Own orders: uid match (primary) or phone match (fallback). Phone is
+      // stored 10-digit in the app while the token carries +91, so uid is the
+      // reliable check — orders carry `uid` from the signed-in session.
+      allow read: if signedIn() && (isAdmin() || resource.data.uid == request.auth.uid
+        || resource.data.phone == request.auth.token.phone_number);
+      allow create: if signedIn();
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+    match /retailers/{id} {
+      allow read: if isAdmin() || isOwnerOfRetailer(id);
+      allow create: if signedIn();
+      // A retailer may update their own shop profile, but NOT tobaccoEligible / isAdmin / blocked
+      allow update: if isOwnerOfRetailer(id)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['tobaccoEligible', 'isAdmin', 'blocked']);
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,713 @@
+// PanTrade B2B — app store (React context).
+// Demo Mode: everything lives in localStorage under `pantrade_react_v2`.
+// Firebase Mode: products / orders / retailers sync with Firestore in real time.
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { DEMO_MODE, DEMO_ADMIN_PIN, isFirebaseReady, loadFirebase } from './firebase'
+import { LANG_KEY } from './i18n'
+import { SEED_PRODUCTS, SEED_RETAILERS, FREE_DELIVERY_MOV, DELIVERY_FEE, ADMIN_ACTION_TO_STATUS } from './seed'
+import { cartTotals, lineTotals } from './money'
+
+const LS_KEY = 'pantrade_react_v2'
+const DEMO_OTP = '123456'
+// Admin unlock is session-scoped: the flag lives in sessionStorage, so a
+// fresh tab must ask for the PIN again (localStorage would persist it).
+const ADMIN_SESSION_KEY = 'pantrade_admin_unlocked'
+
+const StoreCtx = createContext(null)
+export const useStore = () => useContext(StoreCtx)
+
+// --- local persistence helpers (safe JSON, never crashes boot) ---
+function loadLocal() {
+  try {
+    const raw = localStorage.getItem(LS_KEY)
+    if (!raw) return null
+    const d = JSON.parse(raw)
+    if (!d || typeof d !== 'object') return null
+    return d
+  } catch {
+    return null
+  }
+}
+
+// --- purchaseCost secrecy ---
+// purchaseCost NEVER rides on a product object in state: it lives only in
+// the admin-only `costs` map (skuId -> cost). In Demo Mode the map is seeded
+// from the local seed catalogue and saved to localStorage. In Live Mode the
+// map is loaded from the admin-only Firestore collection `admin_costs/{skuId}`
+// (rules: admin-only) and product docs in `products` never contain the field.
+function stripCost(product) {
+  if (!product || typeof product !== 'object') return product
+  const { purchaseCost, ...rest } = product
+  return rest
+}
+function costsFromProducts(list) {
+  const costs = {}
+  ;(list || []).forEach((p) => {
+    if (typeof p?.purchaseCost === 'number' && p.purchaseCost > 0) costs[p.id] = p.purchaseCost
+  })
+  return costs
+}
+
+// --- localStorage backfill ---
+// Phones that already saved `pantrade_react_v2` hold cached products with
+// empty imageUrl (and possibly other fields missing after a seed update).
+// Merge every saved product with the current seed: seed fills in anything
+// missing (imageUrl, new fields, new SKUs), but a saved value the owner or
+// Admin changed (rates, stock, name) always wins — nothing is wiped and
+// cart / session / orders / delivery / costs are untouched.
+// --- login-to-unlock ---
+// There is no manual approval gate any more: any logged-in retailer
+// (18+ declaration done at login) is auto-unlocked for tobacco, unless
+// the owner blocked them. Old saved records may still carry a locked
+// flag — normalise on load so no logged-in retailer stays locked by
+// stale data.
+function normalizeRetailer(r) {
+  if (!r || typeof r !== 'object') return r
+  const { kycStatus: _kyc, ...rest } = r
+  const blocked = rest.blocked === true
+  return { ...rest, blocked, tobaccoEligible: !blocked }
+}
+
+function mergeWithSeed(savedProducts) {
+  const seedById = new Map(SEED_PRODUCTS.map((p) => [p.id, stripCost(p)]))
+  const merged = []
+  const seen = new Set()
+  ;(savedProducts || []).forEach((saved) => {
+    if (!saved || typeof saved !== 'object' || !saved.id) return
+    seen.add(saved.id)
+    const seed = seedById.get(saved.id)
+    // MOQ removed: every SKU is moq 1 / step 1 — old cached products are
+    // force-updated so an old MOQ never sticks on a phone.
+    merged.push(seed ? { ...seed, ...saved, moq: 1, step: 1, imageUrl: saved.imageUrl || seed.imageUrl || '' } : { ...stripCost(saved), moq: 1, step: 1 })
+  })
+  SEED_PRODUCTS.forEach((p) => {
+    if (!seen.has(p.id)) merged.push(stripCost(p))
+  })
+  return merged
+}
+
+function defaultState() {
+  return {
+    products: SEED_PRODUCTS.map(stripCost),
+    // Admin-only purchase costs (Demo Mode: seeded from the local catalogue).
+    costs: costsFromProducts(SEED_PRODUCTS),
+    orders: [],
+    retailers: SEED_RETAILERS,
+    // Per-retailer carts: each phone number keeps its own cart, so a new
+    // retailer logging in never inherits the previous account's cart.
+    // Keyed by phone; 'guest' is used while logged out.
+    carts: {},
+    cart: {},
+    session: null, // { phone, shopName, tradeId, tobaccoEligible, blocked, isAdmin }
+    lastOrder: null,
+    // Saved delivery details — prefilled on the next order, never asked twice.
+    delivery: { address: '', landmark: '', lat: null, lng: null, mapsUrl: '', altPhone: '', email: '', note: '' },
+  }
+}
+
+export function StoreProvider({ children }) {
+  const [state, setState] = useState(() => {
+    const saved = loadLocal()
+    const base = defaultState()
+    if (!saved) return base
+    const savedProducts = Array.isArray(saved.products) && saved.products.length ? saved.products : base.products
+    // Owner-costs self-heal (bug fix): a save whose costs map was empty
+    // could never recover, because costsFromProducts(savedProducts) returns
+    // {} once products are stripped of purchaseCost — so Owner Net Profit
+    // showed purchase cost Rs.0 forever. In Demo Mode the seed costs are
+    // therefore the base and saved costs override them; in Live Mode the
+    // real admin_costs collection is the source of truth, so no seed
+    // fallback is applied there.
+    const seedCosts = costsFromProducts(SEED_PRODUCTS)
+    const savedCosts = saved.costs && typeof saved.costs === 'object' ? saved.costs : {}
+    const costs = DEMO_MODE
+      ? { ...seedCosts, ...costsFromProducts(savedProducts), ...savedCosts }
+      : { ...costsFromProducts(savedProducts), ...savedCosts }
+    // Per-retailer carts: restore THIS phone's cart only — never another
+    // account's. Legacy saves without a carts map fall back to the single
+    // saved cart, which belonged to the saved session.
+    const savedCarts = saved.carts && typeof saved.carts === 'object' ? saved.carts : {}
+    const session0 = saved.session ? normalizeRetailer(saved.session) : null
+    // Admin unlock is session-scoped: a fresh tab must ask for the PIN
+    // again, even though the retailer session itself persists.
+    let adminUnlocked = false
+    try { adminUnlocked = sessionStorage.getItem(ADMIN_SESSION_KEY) === '1' } catch { /* ignore */ }
+    if (session0) session0.isAdmin = adminUnlocked && !!session0.isAdmin
+    const cartKey = session0?.phone || 'guest'
+    const cart = savedCarts[cartKey] !== undefined
+      ? savedCarts[cartKey]
+      : (saved.cart && typeof saved.cart === 'object' ? saved.cart : {})
+    return {
+      ...base,
+      // Strip any purchaseCost that rode on old saved products (pre-v6 saves)
+      // into the admin-only costs map, so no product object ever carries it.
+      // mergeWithSeed backfills missing imageUrl / fields from the seed.
+      products: mergeWithSeed(savedProducts),
+      costs,
+      carts: savedCarts,
+      orders: Array.isArray(saved.orders) ? saved.orders : [],
+      retailers: Array.isArray(saved.retailers) && saved.retailers.length ? saved.retailers.map(normalizeRetailer) : base.retailers,
+      cart,
+      session: session0,
+      lastOrder: saved.lastOrder || null,
+      delivery: saved.delivery && typeof saved.delivery === 'object'
+        ? { ...base.delivery, ...saved.delivery }
+        : base.delivery,
+    }
+  })
+  const [toast, setToast] = useState('')
+  const [fbLive, setFbLive] = useState(false)
+  // Language toggle (Hinglish <-> Devanagari), persisted.
+  const [lang, setLangState] = useState(() => {
+    try { return localStorage.getItem(LANG_KEY) === 'dev' ? 'dev' : 'hi' } catch { return 'hi' }
+  })
+  const setLang = useCallback((l) => {
+    const next = l === 'dev' ? 'dev' : 'hi'
+    setLangState(next)
+    try { localStorage.setItem(LANG_KEY, next) } catch { /* ignore */ }
+  }, [])
+  const toastTimer = useRef(null)
+
+  const showToast = useCallback((msg) => {
+    setToast(msg)
+    clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(''), 3200)
+  }, [])
+
+  // Write one SKU's purchase cost to the admin-only store: local `costs`
+  // map always, plus Firestore `admin_costs/{skuId}` in Live Mode. The
+  // public `products` collection is never given this value.
+  const writeAdminCost = useCallback(async (skuId, cost) => {
+    const value = typeof cost === 'number' && cost > 0 ? cost : 0
+    setState((s) => {
+      const next = { ...s.costs }
+      if (value > 0) next[skuId] = value
+      else delete next[skuId]
+      return { ...s, costs: next }
+    })
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { doc, setDoc, deleteDoc } = await import('firebase/firestore')
+        if (value > 0) await setDoc(doc(db, 'admin_costs', skuId), { purchaseCost: value, updatedAt: Date.now() })
+        else await deleteDoc(doc(db, 'admin_costs', skuId))
+      } catch { /* local costs map already updated */ }
+    }
+  }, [])
+
+  // Persist locally on every change (demo mode source of truth; also a cache in Firebase mode)
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify(state))
+    } catch { /* storage full / private mode — app keeps working in memory */ }
+  }, [state])
+
+  // Firebase real-time sync (only when configured). Firebase is loaded
+  // lazily here — Demo Mode never downloads the SDK at all.
+  useEffect(() => {
+    if (!isFirebaseReady()) return undefined
+    let unsubs = []
+    let cancelled = false
+    ;(async () => {
+      try {
+        const { db } = await loadFirebase()
+        if (cancelled) return
+        const { collection, onSnapshot, query, orderBy } = await import('firebase/firestore')
+        const attach = (col, field) => {
+          try {
+            const q = query(collection(db, col), orderBy('createdAt', 'desc'))
+            return onSnapshot(q, (snap) => {
+              // Defence in depth: strip purchaseCost from any product doc
+              // even if one was written before the admin_costs split.
+              const rows = snap.docs.map((d) => {
+                const data = d.data()
+                return field === 'products' ? { id: d.id, ...stripCost(data) } : { id: d.id, ...data }
+              })
+              setState((s) => ({ ...s, [field]: rows.length || field === 'orders' ? rows : rows }))
+              setFbLive(true)
+            }, () => setFbLive(false))
+          } catch {
+            return () => {}
+          }
+        }
+        unsubs = [attach('products', 'products'), attach('orders', 'orders'), attach('retailers', 'retailers')]
+      } catch { /* stays in local/demo state */ }
+    })()
+    return () => { cancelled = true; unsubs.forEach((u) => u && u()) }
+  }, [])
+
+  // Admin-only purchase costs (Live Mode): read from `admin_costs/{skuId}`
+  // ONLY while the signed-in session is an admin. Retailers never subscribe
+  // to this collection, and the rules deny them even if they try directly.
+  // In Demo Mode this effect does nothing — costs come from the seed/localStorage.
+  const isAdminSession = !!state.session?.isAdmin
+  useEffect(() => {
+    if (!isFirebaseReady() || !isAdminSession) {
+      // Live Mode, non-admin: never hold owner costs in memory.
+      if (isFirebaseReady()) setState((s) => ({ ...s, costs: {} }))
+      return undefined
+    }
+    let unsub = null
+    let cancelled = false
+    ;(async () => {
+      try {
+        const { db } = await loadFirebase()
+        if (cancelled) return
+        const { collection, onSnapshot } = await import('firebase/firestore')
+        unsub = onSnapshot(collection(db, 'admin_costs'), (snap) => {
+          const costs = {}
+          snap.docs.forEach((d) => {
+            const v = d.data()?.purchaseCost
+            if (typeof v === 'number' && v > 0) costs[d.id] = v
+          })
+          setState((s) => ({ ...s, costs }))
+        }, () => {})
+      } catch { /* costs stay empty; analytics flags partial */ }
+    })()
+    return () => { cancelled = true; if (unsub) unsub() }
+  }, [isAdminSession])
+
+  // --- derived ---
+  const products = state.products
+  const orders = state.orders
+  const session = state.session
+  const cart = state.cart
+  const totals = useMemo(() => cartTotals(products, cart), [products, cart])
+  const deliveryFee = totals.subtotal >= FREE_DELIVERY_MOV || totals.count === 0 ? 0 : DELIVERY_FEE
+  const grandTotal = totals.total + deliveryFee
+
+  // --- cart ---
+  // Every cart change also writes the cart into the per-phone `carts` map,
+  // so each retailer keeps their own cart across logins (bug fix: a shared
+  // single cart leaked the previous account's items to the next login).
+  const withCart = (s, next) => ({
+    ...s,
+    cart: next,
+    carts: { ...s.carts, [(s.session?.phone || 'guest')]: next },
+  })
+
+  const setQty = useCallback((skuId, qty) => {
+    setState((s) => {
+      const sku = s.products.find((p) => p.id === skuId)
+      if (!sku) return s
+      const next = { ...s.cart }
+      if (qty <= 0) delete next[skuId]
+      else next[skuId] = Math.max(sku.moq, Math.min(sku.stock, qty))
+      return withCart(s, next)
+    })
+  }, [])
+
+  const addToCart = useCallback((skuId) => {
+    setState((s) => {
+      const sku = s.products.find((p) => p.id === skuId)
+      if (!sku) return s
+      const cur = s.cart[skuId] || 0
+      return withCart(s, { ...s.cart, [skuId]: cur === 0 ? sku.moq : cur + sku.step })
+    })
+  }, [])
+
+  // EXACT minus logic (spec): cur <= moq ? 0 : cur - step
+  const decrementQty = useCallback((skuId) => {
+    setState((s) => {
+      const sku = s.products.find((p) => p.id === skuId)
+      if (!sku) return s
+      const cur = s.cart[skuId] || 0
+      const nextQty = cur <= sku.moq ? 0 : cur - sku.step
+      const next = { ...s.cart }
+      if (nextQty <= 0) delete next[skuId]
+      else next[skuId] = nextQty
+      return withCart(s, next)
+    })
+  }, [])
+
+  const clearCart = useCallback(() => setState((s) => withCart(s, {})), [])
+
+  // --- delivery details: auto-saved locally + to the retailer profile ---
+  const saveDelivery = useCallback(async (details) => {
+    const clean = {
+      address: String(details?.address || '').trim(),
+      landmark: String(details?.landmark || '').trim(),
+      lat: details?.lat ?? null,
+      lng: details?.lng ?? null,
+      mapsUrl: String(details?.mapsUrl || ''),
+      altPhone: String(details?.altPhone || '').replace(/\D/g, '').slice(0, 10),
+      email: String(details?.email || '').trim(),
+      note: String(details?.note || '').trim(),
+    }
+    setState((s) => ({
+      ...s,
+      delivery: clean,
+      session: s.session ? { ...s.session, delivery: clean } : s.session,
+      retailers: s.retailers.map((r) =>
+        (s.session && (r.id === s.session.id || r.phone === s.session.phone)) ? { ...r, delivery: clean } : r,
+      ),
+    }))
+    // Firestore retailer profile (Live Mode only; Demo Mode is localStorage)
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { doc, updateDoc } = await import('firebase/firestore')
+        const me = state.session
+        if (me?.id) await updateDoc(doc(db, 'retailers', me.id), { delivery: clean })
+      } catch { /* local state already saved */ }
+    }
+    return clean
+  }, [state.session])
+
+  // --- auth ---
+  // Demo OTP: code is 123456, shown clearly in the UI as Demo Mode.
+  const requestOtp = useCallback(async (phone) => {
+    if (DEMO_MODE) return { demo: true, code: DEMO_OTP }
+    const { auth } = await loadFirebase()
+    const { RecaptchaVerifier, signInWithPhoneNumber } = await import('firebase/auth')
+    const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', { size: 'invisible' })
+    const confirmation = await signInWithPhoneNumber(auth, `+91${phone}`, verifier)
+    return { demo: false, confirmation }
+  }, [])
+
+  const verifyOtp = useCallback(async (phone, code, confirmation, profile) => {
+    if (DEMO_MODE || !confirmation) {
+      if (code !== DEMO_OTP) throw new Error('Galat OTP — Demo code 123456 hai.')
+      const existing = state.retailers.find((r) => r.phone === phone)
+      // Login-to-Unlock: a successful OTP login auto-unlocks tobacco —
+      // no owner approval wait. Only a blocked retailer stays locked.
+      // Any-phone login: the ENTERED shop name always wins — a returning
+      // retailer is never overridden by an old/preset record (earlier bug:
+      // phone 9876543210 always showed preset 'Demo Paan Bhandar' even when
+      // a different shop name was entered).
+      const blocked = existing?.blocked === true
+      const enteredName = (profile?.shopName || '').trim()
+      const user = existing
+        ? {
+            ...existing,
+            shopName: enteredName || existing.shopName,
+            tradeId: (profile?.tradeId || '').trim() || existing.tradeId || '',
+            declared18: !!profile?.declared18,
+            declared100Yard: !!profile?.declared100Yard,
+            tobaccoEligible: !blocked, blocked,
+          }
+        : { id: `RET-${phone}`, phone, shopName: enteredName || 'Meri Dukaan', tradeId: (profile?.tradeId || '').trim(), declared18: !!profile?.declared18, declared100Yard: !!profile?.declared100Yard, tobaccoEligible: true, blocked: false, createdAt: Date.now() }
+      // One setState sets session + retailers together, so the catalog
+      // re-renders unlocked immediately — no page refresh needed. The
+      // persist effect writes the same state to localStorage right away.
+      // Per-retailer cart (bug fix): stash the outgoing account's cart
+      // under its phone, then load THIS phone's own cart (or empty). A
+      // guest's cart carries over only if the new account has no saved cart.
+      setState((s) => {
+        const oldKey = s.session?.phone || 'guest'
+        const hadSession = !!s.session
+        const carts = { ...s.carts, [oldKey]: s.cart }
+        const nextCart = (hadSession || carts[phone] !== undefined) ? (carts[phone] || {}) : s.cart
+        return {
+          ...s,
+          session: user,
+          retailers: existing ? s.retailers.map((r) => (r.id === user.id || r.phone === phone) ? user : r) : [...s.retailers, user],
+          cart: nextCart,
+          carts: { ...carts, [phone]: nextCart },
+        }
+      })
+      return user
+    }
+    const result = await confirmation.confirm(code)
+    const enteredName = (profile?.shopName || '').trim()
+    const user = {
+      id: result.user.uid, phone,
+      shopName: enteredName || 'Meri Dukaan', tradeId: (profile?.tradeId || '').trim(),
+      declared18: !!profile?.declared18, declared100Yard: !!profile?.declared100Yard,
+      tobaccoEligible: true, blocked: false, createdAt: Date.now(),
+    }
+    setState((s) => {
+      const oldKey = s.session?.phone || 'guest'
+      const hadSession = !!s.session
+      const carts = { ...s.carts, [oldKey]: s.cart }
+      const nextCart = (hadSession || carts[phone] !== undefined) ? (carts[phone] || {}) : s.cart
+      return {
+        ...s,
+        session: user,
+        retailers: s.retailers.some((r) => r.phone === phone)
+          ? s.retailers.map((r) => (r.phone === phone ? { ...r, ...user, id: r.id } : r))
+          : [...s.retailers, user],
+        cart: nextCart,
+        carts: { ...carts, [phone]: nextCart },
+      }
+    })
+    return user
+  }, [state.retailers])
+
+  const logout = useCallback(() => {
+    // Admin unlock is session-scoped — logging out ends it.
+    try { sessionStorage.removeItem(ADMIN_SESSION_KEY) } catch { /* ignore */ }
+    // The cart is stashed under this phone number and cleared, so the next
+    // account logging in on this phone never sees it — logging back in as
+    // the same phone restores it (a normal reload keeps the session, so
+    // the cart is never lost that way).
+    setState((s) => {
+      const key = s.session?.phone || 'guest'
+      return { ...s, session: null, cart: {}, carts: { ...s.carts, [key]: s.cart } }
+    })
+  }, [])
+
+  const loginAsAdmin = useCallback((pin) => {
+    if (DEMO_MODE || !isFirebaseReady()) {
+      if (String(pin) !== String(DEMO_ADMIN_PIN)) throw new Error('Galat PIN.')
+      // Session-scoped unlock: a fresh tab must ask for the PIN again.
+      try { sessionStorage.setItem(ADMIN_SESSION_KEY, '1') } catch { /* ignore */ }
+      setState((s) => ({ ...s, session: { ...(s.session || { phone: 'admin', shopName: 'Owner' }), isAdmin: true } }))
+      return true
+    }
+    // Firebase mode: admin is granted by a retailer record flagged isAdmin (set in console)
+    const me = state.retailers.find((r) => r.phone === state.session?.phone && r.isAdmin)
+    if (!me) throw new Error('Aapka account admin nahi hai.')
+    try { sessionStorage.setItem(ADMIN_SESSION_KEY, '1') } catch { /* ignore */ }
+    setState((s) => ({ ...s, session: { ...s.session, isAdmin: true } }))
+    return true
+  }, [state.retailers, state.session])
+
+  // --- orders ---
+  const placeOrder = useCallback(async (payMode, deliveryDetails) => {
+    // A blocked retailer cannot order at all.
+    if (session?.blocked) throw new Error('Aapka account block hai — order place nahi ho sakta. Owner se sampark karein.')
+    const t = cartTotals(products, cart)
+    const fee = t.subtotal >= FREE_DELIVERY_MOV ? 0 : DELIVERY_FEE
+    const items = Object.entries(cart).map(([skuId, qty]) => {
+      const sku = products.find((p) => p.id === skuId)
+      const lt = lineTotals(sku, qty)
+      return { skuId, qty, rate: lt.rate, total: lt.total }
+    })
+    const delivery = {
+      address: String(deliveryDetails?.address || state.delivery?.address || '').trim(),
+      landmark: String(deliveryDetails?.landmark || state.delivery?.landmark || '').trim(),
+      lat: deliveryDetails?.lat ?? state.delivery?.lat ?? null,
+      lng: deliveryDetails?.lng ?? state.delivery?.lng ?? null,
+      mapsUrl: String(deliveryDetails?.mapsUrl || state.delivery?.mapsUrl || ''),
+      altPhone: String(deliveryDetails?.altPhone || state.delivery?.altPhone || '').replace(/\D/g, '').slice(0, 10),
+      email: String(deliveryDetails?.email || state.delivery?.email || '').trim(),
+      note: String(deliveryDetails?.note || state.delivery?.note || '').trim(),
+    }
+    const order = {
+      id: `PT-${Date.now().toString().slice(-6)}`,
+      uid: session?.id || null, // Firebase uid — firestore.rules uses this for own-order reads
+      phone: session?.phone || 'guest',
+      shopName: session?.shopName || 'Guest Dukaan',
+      items,
+      delivery,
+      deliveryFee: fee, grandTotal: t.total + fee,
+      payMode, status: 'Placed', createdAt: Date.now(),
+      // Strictly Cash / UPI on Delivery only. Payment is
+      // marked received by the owner (Admin) after delivery.
+      paymentReceived: false, paymentMethod: '',
+    }
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { collection, addDoc } = await import('firebase/firestore')
+        const ref = await addDoc(collection(db, 'orders'), order)
+        order.id = ref.id
+      } catch (e) {
+        console.error('[PanTrade] Firestore order save failed, saving locally:', e)
+      }
+    }
+    setState((s) => withCart({ ...s, orders: [order, ...s.orders], lastOrder: order, delivery }, {}))
+    return order
+  }, [products, cart, session, state.delivery])
+
+  const repeatOrder = useCallback((order) => {
+    setState((s) => {
+      const next = { ...s.cart }
+      order.items.forEach((it) => {
+        const sku = s.products.find((p) => p.id === it.skuId)
+        if (sku) next[it.skuId] = Math.max(sku.moq, Math.min(sku.stock, it.qty))
+      })
+      return withCart(s, next)
+    })
+    showToast('Order repeat ho gaya — cart check karein.')
+  }, [showToast])
+
+  const updateOrderStatus = useCallback(async (orderId, action) => {
+    const status = ADMIN_ACTION_TO_STATUS[action] || action
+    setState((s) => ({ ...s, orders: s.orders.map((o) => (o.id === orderId ? { ...o, status } : o)) }))
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { doc, updateDoc } = await import('firebase/firestore')
+        await updateDoc(doc(db, 'orders', orderId), { status })
+      } catch { /* local state already updated */ }
+    }
+  }, [])
+
+  // --- retailer self-cancel: only while Placed and < 10 minutes old ---
+  const cancelOrder = useCallback(async (orderId) => {
+    const order = orders.find((o) => o.id === orderId)
+    if (!order) return false
+    if (order.status !== 'Placed') return false
+    if (Date.now() - order.createdAt >= 10 * 60 * 1000) return false
+    setState((s) => ({ ...s, orders: s.orders.map((o) => (o.id === orderId ? { ...o, status: 'Cancelled' } : o)) }))
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { doc, updateDoc } = await import('firebase/firestore')
+        await updateDoc(doc(db, 'orders', orderId), { status: 'Cancelled' })
+      } catch { /* local state already updated */ }
+    }
+    return true
+  }, [orders])
+
+  // --- owner: mark payment received (Cash / UPI only). method '' clears it. ---
+  const markPaymentReceived = useCallback(async (orderId, method) => {
+    const received = !!method
+    setState((s) => ({
+      ...s,
+      orders: s.orders.map((o) => (o.id === orderId ? { ...o, paymentReceived: received, paymentMethod: received ? method : '' } : o)),
+    }))
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { doc, updateDoc } = await import('firebase/firestore')
+        await updateDoc(doc(db, 'orders', orderId), { paymentReceived: received, paymentMethod: received ? method : '' })
+      } catch { /* local state already updated */ }
+    }
+  }, [])
+
+  // --- admin: products ---
+  // Every product write splits purchaseCost out of the product: the public
+  // `products` doc gets the cost-free product, the cost goes to the
+  // admin-only `admin_costs/{skuId}` doc via writeAdminCost().
+  const updateProduct = useCallback(async (skuId, patch) => {
+    const { purchaseCost, ...productPatch } = patch || {}
+    setState((s) => ({ ...s, products: s.products.map((p) => (p.id === skuId ? { ...p, ...productPatch } : p)) }))
+    if (purchaseCost !== undefined) await writeAdminCost(skuId, purchaseCost)
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { doc, updateDoc } = await import('firebase/firestore')
+        await updateDoc(doc(db, 'products', skuId), productPatch)
+      } catch { /* local state already updated */ }
+    }
+  }, [writeAdminCost])
+
+  const addProduct = useCallback(async (product) => {
+    const { purchaseCost, ...rest } = product || {}
+    const sku = { ...rest, id: rest.id || `SKU-${Date.now().toString().slice(-6)}` }
+    setState((s) => ({ ...s, products: [...s.products, sku] }))
+    if (purchaseCost !== undefined) await writeAdminCost(sku.id, purchaseCost)
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { doc, setDoc } = await import('firebase/firestore')
+        await setDoc(doc(db, 'products', sku.id), sku)
+      } catch { /* local state already updated */ }
+    }
+    return sku
+  }, [writeAdminCost])
+
+  // Bulk import (Admin): upsert by id — existing id updates, new id adds.
+  // Default is add/update; nothing is deleted unless the caller says so.
+  const bulkImportProducts = useCallback(async (validProducts) => {
+    let added = 0
+    let updated = 0
+    const existingIds = new Set(products.map((p) => p.id))
+    const next = [...products]
+    const costWrites = []
+    validProducts.forEach((p) => {
+      const { purchaseCost, ...rest } = p || {}
+      const sku = { ...rest, id: rest.id || `SKU-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}` }
+      if (purchaseCost !== undefined) costWrites.push([sku.id, purchaseCost])
+      const idx = next.findIndex((x) => x.id === sku.id)
+      if (idx >= 0) { next[idx] = { ...next[idx], ...sku }; updated++ }
+      else { next.push(sku); added++ }
+    })
+    setState((s) => ({ ...s, products: next }))
+    for (const [skuId, cost] of costWrites) await writeAdminCost(skuId, cost)
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { doc, setDoc } = await import('firebase/firestore')
+        await Promise.all(validProducts.map((p) => {
+          const { purchaseCost, ...rest } = p || {}
+          const sku = { ...rest, id: rest.id || next.find((x) => x.name === p.name)?.id }
+          return sku.id ? setDoc(doc(db, 'products', sku.id), sku, { merge: true }) : Promise.resolve()
+        }))
+      } catch { /* local state already updated */ }
+    }
+    return { added, updated, total: validProducts.length }
+  }, [products, writeAdminCost])
+
+  const deleteProduct = useCallback(async (skuId) => {
+    setState((s) => {
+      const nextCosts = { ...s.costs }
+      delete nextCosts[skuId]
+      return { ...s, products: s.products.filter((p) => p.id !== skuId), costs: nextCosts }
+    })
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { doc, deleteDoc } = await import('firebase/firestore')
+        await Promise.all([
+          deleteDoc(doc(db, 'products', skuId)),
+          deleteDoc(doc(db, 'admin_costs', skuId)),
+        ])
+      } catch { /* local state already updated */ }
+    }
+  }, [])
+
+  const uploadProductPhoto = useCallback(async (file) => {
+    if (isFirebaseReady()) {
+      try {
+        const { storage } = await loadFirebase()
+        if (storage) {
+          const { ref, uploadBytes, getDownloadURL } = await import('firebase/storage')
+          const path = `products/${Date.now()}-${file.name}`
+          const snap = await uploadBytes(ref(storage, path), file)
+          return await getDownloadURL(snap.ref)
+        }
+      } catch { /* fall through to the local data-URL path */ }
+    }
+    // Demo Mode (or Live Mode photo upload failed): store as a data URL (local only)
+    return await new Promise((resolve, reject) => {
+      const r = new FileReader()
+      r.onload = () => resolve(String(r.result))
+      r.onerror = reject
+      r.readAsDataURL(file)
+    })
+  }, [])
+
+  // --- admin: retailer block ---
+  // Login auto-unlocks tobacco, so there is no approval queue any more.
+  // The owner can still block a retailer: a blocked retailer cannot place
+  // orders and their tobacco access locks again (tobacco leaves the cart).
+  const setRetailerBlocked = useCallback(async (retailerId, blocked) => {
+    setState((s) => {
+      const isMe = s.session && (s.session.id === retailerId || s.session.phone === retailerId)
+      const next = { ...s.cart }
+      if (blocked && isMe) s.products.filter((p) => p.isTobacco).forEach((p) => delete next[p.id])
+      return {
+        ...s,
+        cart: next,
+        retailers: s.retailers.map((r) =>
+          r.id === retailerId || r.phone === retailerId ? { ...r, blocked, tobaccoEligible: !blocked } : r,
+        ),
+        session: isMe ? { ...s.session, blocked, tobaccoEligible: !blocked } : s.session,
+      }
+    })
+    if (isFirebaseReady()) {
+      try {
+        const { db } = await loadFirebase()
+        const { doc, updateDoc } = await import('firebase/firestore')
+        await updateDoc(doc(db, 'retailers', retailerId), { blocked, tobaccoEligible: !blocked })
+      } catch { /* local state already updated */ }
+    }
+  }, [])
+
+  const value = {
+    demoMode: DEMO_MODE, fbLive, lang, setLang,
+    products, costs: state.costs, orders, retailers: state.retailers,
+    session, cart, totals, deliveryFee, grandTotal, lastOrder: state.lastOrder,
+    delivery: state.delivery, saveDelivery,
+    toast, showToast,
+    setQty, addToCart, decrementQty, clearCart,
+    requestOtp, verifyOtp, logout, loginAsAdmin,
+    placeOrder, repeatOrder, updateOrderStatus, cancelOrder, markPaymentReceived,
+    updateProduct, addProduct, bulkImportProducts, deleteProduct, uploadProductPhoto, setRetailerBlocked,
+  }
+  return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>
+}
