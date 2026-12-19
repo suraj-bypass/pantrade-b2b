@@ -1,4 +1,4 @@
-// PanTrade B2B — seed catalogue (68 SKUs).
+// PanTrade B2B — seed catalogue (102 SKUs).
 // Net wholesale rates only — no tax calculation in the app.
 // NOTE: purchaseCost below is DEMO-ONLY seed data. The store strips it off
 // every product into the admin-only costs map; in Live Mode it is stored in
@@ -20,7 +20,7 @@ export const SEED_PRODUCTS = [
   { id: 'SKU-CIG-01', name: 'Classic Milds King', pack: 'Outer 10 Packs', category: 'CIGARETTES', catLabel: 'Cigarettes', hsn: '24022090', packUnit: 'Outer', moq: 1, step: 1, rspMrp: 3400, baseRate: 3150, purchaseCost: 2840, bulkThreshold: 25, bulkRate: 3060, stock: 420, isTobacco: true, imageUrl: '/products/SKU-CIG-01.webp' },
   { id: 'SKU-CIG-02', name: 'Gold Flake Kings', pack: 'Carton 20 Packs', category: 'CIGARETTES', catLabel: 'Cigarettes', hsn: '24022090', packUnit: 'Carton', moq: 1, step: 1, rspMrp: 6800, baseRate: 6400, purchaseCost: 5760, bulkThreshold: 10, bulkRate: 6220, stock: 185, isTobacco: true, imageUrl: '/products/SKU-CIG-02.webp' },
   { id: 'SKU-PM-01', name: 'Rajnigandha Silver Pearls', pack: 'Jar 60 Pouches', category: 'PAAN_MASALA', catLabel: 'Paan Masala', hsn: '21069030', packUnit: 'Jar', moq: 1, step: 1, rspMrp: 900, baseRate: 780, purchaseCost: 700, bulkThreshold: 50, bulkRate: 745, stock: 950, isTobacco: false, imageUrl: '/products/SKU-PM-01.webp' },
-  { id: 'SKU-PM-02', name: 'Tulsi Royal Zarda 00', pack: 'Box 24 Tins', category: 'PAAN_MASALA', catLabel: 'Zarda', hsn: '24039910', packUnit: 'Box', moq: 1, step: 1, rspMrp: 1680, baseRate: 1420, purchaseCost: 1280, bulkThreshold: 20, bulkRate: 1365, stock: 310, isTobacco: true, imageUrl: '/products/SKU-PM-02.webp' },
+  { id: 'SKU-PM-02', name: 'Tulsi Royal Zarda 00', pack: 'Box 24 Tins', category: 'ZARDA', catLabel: 'Zarda', hsn: '24039910', packUnit: 'Box', moq: 1, step: 1, rspMrp: 1680, baseRate: 1420, purchaseCost: 1280, bulkThreshold: 20, bulkRate: 1365, stock: 310, isTobacco: true, imageUrl: '/products/SKU-PM-02.webp' },
   { id: 'SKU-BL-01', name: 'Banarasi Magahi Betel Leaves', pack: 'Basket 200 Dholi', category: 'BETEL_RAW', catLabel: 'Paan Patta', hsn: '14049040', packUnit: 'Basket', moq: 1, step: 1, rspMrp: 2200, baseRate: 1850, purchaseCost: 1660, bulkThreshold: 5, bulkRate: 1720, stock: 64, isTobacco: false, imageUrl: '/products/SKU-BL-01.webp' },
   { id: 'SKU-BL-02', name: 'Roasted Split Supari Grade-A', pack: '25kg Sack', category: 'BETEL_RAW', catLabel: 'Supari', hsn: '08028010', packUnit: 'Sack', moq: 1, step: 1, rspMrp: 11200, baseRate: 9800, purchaseCost: 8820, bulkThreshold: 4, bulkRate: 9450, stock: 48, isTobacco: false, imageUrl: '/products/SKU-BL-02.webp' },
   { id: 'SKU-ACC-01', name: 'Clipper Flint Lighters', pack: 'Tray 48 Units', category: 'ACCESSORIES', catLabel: 'Accessories', hsn: '96131000', packUnit: 'Tray', moq: 1, step: 1, rspMrp: 1440, baseRate: 1150, purchaseCost: 1040, bulkThreshold: 10, bulkRate: 1080, stock: 510, isTobacco: false, imageUrl: '/products/SKU-ACC-01.webp' },
@@ -88,8 +88,9 @@ export const SEED_PRODUCTS = [
   // --- Expanded range (2026-12-19): every major Indian cigarette brand's
   // varieties + more pan masala brands. Rates are indicative wholesale
   // rates (Feb 2026 post-excise MRPs se grounded) — owner Admin mein edit
-  // kar sakta hai. New SKUs have no real photo yet — the app shows the
-  // SVG/gradient visual until the owner uploads a pack photo.
+  // kar sakta hai. Cigarette SKUs have uniform pack renders; the new pan
+  // masala SKUs still show the SVG/gradient visual until the owner uploads
+  // a pack photo.
   { id: 'SKU-CIG-21', name: 'India Kings', pack: 'Outer 10 Packs', category: 'CIGARETTES', catLabel: 'Cigarettes', hsn: '24022090', packUnit: 'Outer', moq: 1, step: 1, rspMrp: 2200, baseRate: 1980, purchaseCost: 1780, bulkThreshold: 25, bulkRate: 1920, stock: 240, isTobacco: true, imageUrl: '/products/SKU-CIG-21.webp' },
   { id: 'SKU-CIG-22', name: 'Bristol', pack: 'Outer 10 Packs', category: 'CIGARETTES', catLabel: 'Cigarettes', hsn: '24022090', packUnit: 'Outer', moq: 1, step: 1, rspMrp: 1500, baseRate: 1350, purchaseCost: 1210, bulkThreshold: 25, bulkRate: 1310, stock: 200, isTobacco: true, imageUrl: '/products/SKU-CIG-22.webp' },
   { id: 'SKU-CIG-23', name: 'Scissors', pack: 'Outer 10 Packs', category: 'CIGARETTES', catLabel: 'Cigarettes', hsn: '24022090', packUnit: 'Outer', moq: 1, step: 1, rspMrp: 1300, baseRate: 1170, purchaseCost: 1050, bulkThreshold: 25, bulkRate: 1130, stock: 180, isTobacco: true, imageUrl: '/products/SKU-CIG-23.webp' },

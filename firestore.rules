@@ -37,7 +37,20 @@ service cloud.firestore {
     }
     match /retailers/{id} {
       allow read: if isAdmin() || isOwnerOfRetailer(id);
-      allow create: if signedIn();
+      // SECURITY (2026-12-19 audit): create used to be `if signedIn()` with
+      // NO field restriction — anyone who could sign in (including
+      // Anonymous, which is enabled for seeding) could create their own
+      // retailer doc with isAdmin == true and then read admin_costs, write
+      // products and change order statuses. A new retailer may NEVER grant
+      // itself isAdmin or blocked (self-unblock); tobaccoEligible is
+      // allowed on create because the app sets it on every login anyway.
+      // The doc id must be the sign-in's own uid. DEPLOY NOTE: deploy
+      // these rules ONLY after an admin retailer doc already exists in
+      // Firestore (set isAdmin in the Console) — after this deploy,
+      // seed-firestore/seed.mjs can no longer create the admin doc by
+      // itself and will print instructions instead.
+      allow create: if signedIn() && request.auth.uid == id
+        && !request.resource.data.keys().hasAny(['isAdmin', 'blocked']);
       // A retailer may update their own shop profile, but NOT tobaccoEligible / isAdmin / blocked
       allow update: if isOwnerOfRetailer(id)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['tobaccoEligible', 'isAdmin', 'blocked']);

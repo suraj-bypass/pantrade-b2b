@@ -1,8 +1,7 @@
 // PanTrade B2B — Owner Admin Panel (/admin, protected route).
 // Username + password login (SHA-256 hash in VITE_ADMIN_PASSWORD_SHA256).
 // Bina sahi username-password ke Admin panel nahi khulta — na direct URL
-// se, na logo 5-tap se. Live Mode mein owner retailer record par isAdmin
-// flag bhi zaroori hai. Unlock sirf is tab/session ke liye hota hai.
+// se, na logo 5-tap se. Unlock sirf is tab/session ke liye hota hai.
 import { useMemo, useState } from 'react'
 import { Banknote, Ban, Check, FileDown, ImagePlus, Lock, MapPin, MessageCircle, Package, Phone, Plus, Trash2, Truck, Upload } from 'lucide-react'
 import { useStore } from '../lib/store'
@@ -37,6 +36,7 @@ export default function AdminPanel() {
   const [importError, setImportError] = useState('')
   const [importing, setImporting] = useState(false)
   const [adminQuery, setAdminQuery] = useState('')
+  const [deleteTarget, setDeleteTarget] = useState(null) // product awaiting delete confirm
   const filteredProducts = useMemo(() => {
     const q = adminQuery.trim().toLowerCase()
     if (!q) return products
@@ -470,7 +470,7 @@ export default function AdminPanel() {
                 </div>
                 <div className="flex shrink-0 gap-2">
                   <button onClick={() => { setForm({ ...p, purchaseCost: costs?.[p.id] ?? '' }); setEditingId(p.id) }} className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 dark:bg-white/10 dark:text-white">Edit</button>
-                  <button onClick={() => { deleteProduct(p.id); showToast('Product delete ho gaya.') }} className="flex items-center gap-1 rounded-xl bg-red-50 px-3 py-2 text-xs font-bold text-red-600 dark:bg-red-900/30">
+                  <button onClick={() => setDeleteTarget(p)} className="flex items-center gap-1 rounded-xl bg-red-50 px-3 py-2 text-xs font-bold text-red-600 dark:bg-red-900/30">
                     <Trash2 size={13} /> Delete
                   </button>
                 </div>
@@ -488,15 +488,15 @@ export default function AdminPanel() {
             <p className="mt-1 text-sm text-slate-500">
               20–30 asli products ek saath upload karein — CSV ya JSON. Pehle template download karein,
               usme apne products aur rates bharein, phir file upload karein ya text paste karein.
-              <strong> Default: add/update by id</strong> — purane 7 products tabhi badlenge jab import mein
+              <strong> Default: add/update by id</strong> — purane products tabhi badlenge jab import mein
               unki id ho; kuch delete nahi hota.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button onClick={() => downloadTemplate('csv')} className="flex items-center gap-1 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white">
-                <FileDown size={14} /> CSV Template (7 products)
+                <FileDown size={14} /> CSV Template ({products.length} products)
               </button>
               <button onClick={() => downloadTemplate('json')} className="flex items-center gap-1 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white">
-                <FileDown size={14} /> JSON Template (7 products)
+                <FileDown size={14} /> JSON Template ({products.length} products)
               </button>
               <label className="flex cursor-pointer items-center gap-1 rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 dark:bg-white/10 dark:text-white">
                 <Upload size={14} /> CSV / JSON File Upload
@@ -590,6 +590,24 @@ export default function AdminPanel() {
           ))}
         </div>
       )}
+
+      {/* Delete-product confirm: one accidental tap used to delete a
+          product (and its owner cost) with no way back. */}
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title="Product delete karein?"
+        message={deleteTarget ? `${deleteTarget.name} (${deleteTarget.id}) hamesha ke liye delete ho jayega — catalog aur orders se hat jayega.` : ''}
+        confirmLabel="Haan, delete karein"
+        danger
+        onConfirm={async () => {
+          const target = deleteTarget
+          setDeleteTarget(null)
+          if (!target) return
+          await deleteProduct(target.id)
+          showToast('Product delete ho gaya.')
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
 
       {/* Status-change confirm (one step at a time, sequence-gated). */}
       <ConfirmDialog

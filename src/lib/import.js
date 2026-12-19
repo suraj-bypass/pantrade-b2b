@@ -21,14 +21,17 @@ function csvEscape(v) {
 }
 
 export function buildCsvTemplate(products = SEED_PRODUCTS) {
-  const rows = products.map((p) => IMPORT_FIELDS.map((f) => csvEscape(p[f])).join(','))
+  // purchaseCost is NEVER in a downloadable template: the file can be
+  // forwarded, and owner costs must stay in the admin-only store.
+  const rows = products.map((p) => IMPORT_FIELDS.map((f) => csvEscape(f === 'purchaseCost' ? '' : p[f])).join(','))
   return [IMPORT_FIELDS.join(','), ...rows].join('\n')
 }
 
 export function buildJsonTemplate(products = SEED_PRODUCTS) {
   const slim = products.map((p) => {
     const o = {}
-    IMPORT_FIELDS.forEach((f) => { o[f] = p[f] ?? '' })
+    // purchaseCost is NEVER in a downloadable template (see above).
+    IMPORT_FIELDS.forEach((f) => { o[f] = f === 'purchaseCost' ? '' : (p[f] ?? '') })
     return o
   })
   return JSON.stringify(slim, null, 2)

@@ -8,6 +8,7 @@ import { Leaf, Package, Cigarette, Flame, ShoppingBag } from 'lucide-react'
 const PALETTES = {
   CIGARETTES: ['#1f2937', '#4b5563'],
   PAAN_MASALA: ['#0b5c3f', '#2ea36f'],
+  ZARDA: ['#7c2d12', '#b45309'],
   BETEL_RAW: ['#15803d', '#65a30d'],
   ACCESSORIES: ['#b45309', '#d97706'],
 }

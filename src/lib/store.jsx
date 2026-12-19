@@ -10,7 +10,7 @@ import { cartTotals, lineTotals } from './money'
 const LS_KEY = 'pantrade_react_v2'
 const DEMO_OTP = '123456'
 // Admin unlock is session-scoped: the flag lives in sessionStorage, so a
-// fresh tab must ask for the PIN again (localStorage would persist it).
+// fresh tab must log in again (localStorage would persist it).
 const ADMIN_SESSION_KEY = 'pantrade_admin_unlocked'
 
 const StoreCtx = createContext(null)
@@ -46,6 +46,43 @@ function costsFromProducts(list) {
     if (typeof p?.purchaseCost === 'number' && p.purchaseCost > 0) costs[p.id] = p.purchaseCost
   })
   return costs
+}
+
+// Merge a Firestore snapshot into local state instead of replacing it.
+// A plain replace wiped local-only rows on every snapshot — in fallback
+// OTP mode (no Firebase sign-in) retailer orders live only on the phone,
+// so a reload made /orders go empty, and Admin rate edits made in
+// fallback mode were lost on reload too. Merge rules, by collection:
+// - products: the NEWER row wins (Admin edits stamp updatedAt, a re-seed
+//   bumps createdAt; rows without timestamps lose to Firestore). Local-only
+//   rows are kept, and an empty Firestore collection (not seeded yet) never
+//   blanks the catalog.
+// - orders / retailers: FIRESTORE wins on shared ids (Admin status changes
+//   and block/unblock must propagate), local-only rows are kept.
+function mergeRows(localRows, remoteRows, field) {
+  const local = Array.isArray(localRows) ? localRows : []
+  const remote = Array.isArray(remoteRows) ? remoteRows : []
+  if (field === 'products') {
+    if (!remote.length) return local
+    // Shared ids: the newer row wins — Admin edits stamp updatedAt, and a
+    // re-seed bumps createdAt, so both propagate. Rows without any
+    // timestamp (old local saves) lose to Firestore rows.
+    const stamp = (r) => Math.max(r?.updatedAt || 0, r?.createdAt || 0)
+    const byId = new Map()
+    local.forEach((r) => { if (r?.id) byId.set(r.id, r) })
+    remote.forEach((r) => {
+      if (!r?.id) return
+      const cur = byId.get(r.id)
+      if (!cur || stamp(r) >= stamp(cur)) byId.set(r.id, r)
+    })
+    return [...byId.values()]
+  }
+  const byId = new Map()
+  local.forEach((r) => { if (r?.id) byId.set(r.id, r) })
+  remote.forEach((r) => { if (r?.id) byId.set(r.id, r) })
+  const merged = [...byId.values()]
+  if (field === 'orders') merged.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+  return merged
 }
 
 // --- localStorage backfill ---
@@ -128,8 +165,8 @@ export function StoreProvider({ children }) {
     // saved cart, which belonged to the saved session.
     const savedCarts = saved.carts && typeof saved.carts === 'object' ? saved.carts : {}
     const session0 = saved.session ? normalizeRetailer(saved.session) : null
-    // Admin unlock is session-scoped: a fresh tab must ask for the PIN
-    // again, even though the retailer session itself persists.
+    // Admin unlock is session-scoped: a fresh tab must log in again,
+    // even though the retailer session itself persists.
     let adminUnlocked = false
     try { adminUnlocked = sessionStorage.getItem(ADMIN_SESSION_KEY) === '1' } catch { /* ignore */ }
     if (session0) session0.isAdmin = adminUnlocked && !!session0.isAdmin
@@ -223,9 +260,7 @@ export function StoreProvider({ children }) {
                 const data = d.data()
                 return field === 'products' ? { id: d.id, ...stripCost(data) } : { id: d.id, ...data }
               })
-              // Empty Firestore `products` (not seeded yet) must NOT blank
-              // the catalog — keep the seed products until seeding lands.
-              setState((s) => ({ ...s, [field]: rows.length || field !== 'products' ? rows : s.products }))
+              setState((s) => ({ ...s, [field]: mergeRows(s[field], rows, field) }))
               setFbLive(true)
             }, () => setFbLive(false))
           } catch {
@@ -242,6 +277,10 @@ export function StoreProvider({ children }) {
   // ONLY while the signed-in session is an admin. Retailers never subscribe
   // to this collection, and the rules deny them even if they try directly.
   // In Demo Mode this effect does nothing — costs come from the seed/localStorage.
+  // Fallback-OTP caveat: that login has no Firebase sign-in, so the
+  // admin_costs read is denied (permission-denied) — in that case the seed
+  // costs are used instead, so Owner Net Profit still works for the admin
+  // on this device. (Admin-only: this branch runs only while isAdmin.)
   const isAdminSession = !!state.session?.isAdmin
   useEffect(() => {
     if (!isFirebaseReady() || !isAdminSession) {
@@ -251,6 +290,9 @@ export function StoreProvider({ children }) {
     }
     let unsub = null
     let cancelled = false
+    const seedFallback = () => {
+      if (!cancelled) setState((s) => ({ ...s, costs: costsFromProducts(SEED_PRODUCTS) }))
+    }
     ;(async () => {
       try {
         const { db } = await loadFirebase()
@@ -263,8 +305,8 @@ export function StoreProvider({ children }) {
             if (typeof v === 'number' && v > 0) costs[d.id] = v
           })
           setState((s) => ({ ...s, costs }))
-        }, () => {})
-      } catch { /* costs stay empty; analytics flags partial */ }
+        }, () => seedFallback())
+      } catch { seedFallback() }
     })()
     return () => { cancelled = true; if (unsub) unsub() }
   }, [isAdminSession])
@@ -359,24 +401,47 @@ export function StoreProvider({ children }) {
   // --- auth ---
   // Live Mode: real Firebase SMS OTP. If Firebase refuses to send SMS
   // (billing-not-enabled on the free Spark plan, operation-not-allowed,
-  // or quota exhausted), fall back to the demo OTP 123456 so retailers
-  // can still log in — catalog/orders stay on Firestore (Live Mode).
-  // The fallback is surfaced to the user in AuthModal (res.fallback).
+  // quota exhausted, too many requests, captcha/network failure), fall
+  // back to the demo OTP 123456 so retailers can still log in — catalog /
+  // orders stay on Firestore (Live Mode). The fallback is surfaced to the
+  // user in AuthModal (res.fallback).
+  // The invisible reCAPTCHA verifier is created ONCE and reused: creating
+  // a fresh verifier on every tap threw "reCAPTCHA already rendered" on
+  // the second OTP request, and a failed attempt left a stale verifier
+  // behind, so every retry failed the same way.
+  const verifierRef = useRef(null)
   const requestOtp = useCallback(async (phone) => {
     if (DEMO_MODE) return { demo: true, code: DEMO_OTP }
     try {
       const { auth } = await loadFirebase()
       const { RecaptchaVerifier, signInWithPhoneNumber } = await import('firebase/auth')
-      const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', { size: 'invisible' })
-      const confirmation = await signInWithPhoneNumber(auth, `+91${phone}`, verifier)
+      if (!verifierRef.current) {
+        verifierRef.current = new RecaptchaVerifier(auth, 'recaptcha-container', { size: 'invisible' })
+      }
+      const confirmation = await signInWithPhoneNumber(auth, `+91${phone}`, verifierRef.current)
       return { demo: false, confirmation }
     } catch (e) {
       const code = String(e?.code || '')
-      const smsBlocked = code === 'auth/billing-not-enabled' || code === 'auth/operation-not-allowed' || code === 'auth/quota-exceeded' || code === 'auth/invalid-phone-number'
+      const smsBlocked = code === 'auth/billing-not-enabled' || code === 'auth/operation-not-allowed' || code === 'auth/quota-exceeded' || code === 'auth/invalid-phone-number' || code === 'auth/too-many-requests' || code === 'auth/captcha-check-failed' || code === 'auth/network-request-failed'
       if (!smsBlocked) throw e
+      try { verifierRef.current?.clear?.(); verifierRef.current = null } catch { /* ignore */ }
       try { window.grecaptcha?.reset?.() } catch { /* ignore */ }
       return { demo: true, code: DEMO_OTP, fallback: true, reason: code }
     }
+  }, [])
+
+  // Best-effort: persist the retailer profile to Firestore so the Admin
+  // "Retailers" list (and block/unblock, delivery-profile sync) sees every
+  // retailer that logs in. Works when the login is a real Firebase sign-in;
+  // in fallback-OTP mode there is no Firebase auth, so the write is denied
+  // and silently skipped (the local profile still works on this phone).
+  const persistRetailer = useCallback(async (user) => {
+    if (!isFirebaseReady() || !user?.id) return
+    try {
+      const { db } = await loadFirebase()
+      const { doc, setDoc } = await import('firebase/firestore')
+      await setDoc(doc(db, 'retailers', user.id), { ...user, updatedAt: Date.now() }, { merge: true })
+    } catch { /* local profile already saved */ }
   }, [])
 
   const verifyOtp = useCallback(async (phone, code, confirmation, profile) => {
@@ -420,6 +485,7 @@ export function StoreProvider({ children }) {
           carts: { ...carts, [phone]: nextCart },
         }
       })
+      persistRetailer(user)
       return user
     }
     const result = await confirmation.confirm(code)
@@ -445,8 +511,9 @@ export function StoreProvider({ children }) {
         carts: { ...carts, [phone]: nextCart },
       }
     })
+    persistRetailer(user)
     return user
-  }, [state.retailers])
+  }, [state.retailers, persistRetailer])
 
   const logout = useCallback(() => {
     // Admin unlock is session-scoped — logging out ends it.
@@ -464,9 +531,8 @@ export function StoreProvider({ children }) {
   // Admin login: username + password. The password is checked as a SHA-256
   // hash against VITE_ADMIN_PASSWORD_SHA256 (set in Vercel env vars) — the
   // old 4-digit PIN no longer unlocks Admin anywhere. Session-scoped: a
-  // fresh tab must log in again. In Live Mode the retailer record flagged
-  // isAdmin is still required as well, so a leaked password alone is not
-  // enough — the login must come from the owner's retailer account.
+  // fresh tab must log in again. The username+password alone is the gate
+  // (no retailer-login prerequisite).
   const loginAsAdmin = useCallback(async (username, password) => {
     if (!ADMIN_PASSWORD_SHA256) throw new Error('Admin password set nahi hai — owner se sampark karein.')
     if (String(username || '').trim() !== ADMIN_USERNAME) throw new Error('Galat username ya password.')
@@ -488,11 +554,15 @@ export function StoreProvider({ children }) {
     if (session?.blocked) throw new Error('Aapka account block hai — order place nahi ho sakta. Owner se sampark karein.')
     const t = cartTotals(products, cart)
     const fee = t.subtotal >= FREE_DELIVERY_MOV ? 0 : DELIVERY_FEE
+    // Skip cart lines whose SKU no longer exists (deleted in Admin while
+    // it sat in the cart) — lineTotals would throw on an undefined SKU
+    // and the whole order would fail.
     const items = Object.entries(cart).map(([skuId, qty]) => {
       const sku = products.find((p) => p.id === skuId)
+      if (!sku) return null
       const lt = lineTotals(sku, qty)
       return { skuId, qty, rate: lt.rate, total: lt.total }
-    })
+    }).filter(Boolean)
     const delivery = {
       address: String(deliveryDetails?.address || state.delivery?.address || '').trim(),
       landmark: String(deliveryDetails?.landmark || state.delivery?.landmark || '').trim(),
@@ -593,20 +663,23 @@ export function StoreProvider({ children }) {
   // admin-only `admin_costs/{skuId}` doc via writeAdminCost().
   const updateProduct = useCallback(async (skuId, patch) => {
     const { purchaseCost, ...productPatch } = patch || {}
-    setState((s) => ({ ...s, products: s.products.map((p) => (p.id === skuId ? { ...p, ...productPatch } : p)) }))
+    // updatedAt stamps Admin edits so the Firestore merge (mergeRows) can
+    // tell them apart from older seeded rows.
+    const stamped = { ...productPatch, updatedAt: Date.now() }
+    setState((s) => ({ ...s, products: s.products.map((p) => (p.id === skuId ? { ...p, ...stamped } : p)) }))
     if (purchaseCost !== undefined) await writeAdminCost(skuId, purchaseCost)
     if (isFirebaseReady()) {
       try {
         const { db } = await loadFirebase()
         const { doc, updateDoc } = await import('firebase/firestore')
-        await updateDoc(doc(db, 'products', skuId), productPatch)
+        await updateDoc(doc(db, 'products', skuId), stamped)
       } catch { /* local state already updated */ }
     }
   }, [writeAdminCost])
 
   const addProduct = useCallback(async (product) => {
     const { purchaseCost, ...rest } = product || {}
-    const sku = { ...rest, id: rest.id || `SKU-${Date.now().toString().slice(-6)}` }
+    const sku = { ...rest, id: rest.id || `SKU-${Date.now().toString().slice(-6)}`, createdAt: Date.now(), updatedAt: Date.now() }
     setState((s) => ({ ...s, products: [...s.products, sku] }))
     if (purchaseCost !== undefined) await writeAdminCost(sku.id, purchaseCost)
     if (isFirebaseReady()) {
@@ -627,13 +700,20 @@ export function StoreProvider({ children }) {
     const existingIds = new Set(products.map((p) => p.id))
     const next = [...products]
     const costWrites = []
+    // Keep the final id of every row (generated ones included) so the
+    // Firestore write below targets the SAME docs as the local upsert.
+    // (Earlier bug: the Firestore write re-derived ids by product name,
+    // so id-less rows were silently skipped in Firestore while the local
+    // catalog kept them — the two catalogs drifted apart.)
+    const finalSkus = []
     validProducts.forEach((p) => {
       const { purchaseCost, ...rest } = p || {}
-      const sku = { ...rest, id: rest.id || `SKU-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}` }
+      const sku = { ...rest, id: rest.id || `SKU-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`, updatedAt: Date.now() }
       if (purchaseCost !== undefined) costWrites.push([sku.id, purchaseCost])
       const idx = next.findIndex((x) => x.id === sku.id)
       if (idx >= 0) { next[idx] = { ...next[idx], ...sku }; updated++ }
       else { next.push(sku); added++ }
+      finalSkus.push(sku)
     })
     setState((s) => ({ ...s, products: next }))
     for (const [skuId, cost] of costWrites) await writeAdminCost(skuId, cost)
@@ -641,10 +721,9 @@ export function StoreProvider({ children }) {
       try {
         const { db } = await loadFirebase()
         const { doc, setDoc } = await import('firebase/firestore')
-        await Promise.all(validProducts.map((p) => {
-          const { purchaseCost, ...rest } = p || {}
-          const sku = { ...rest, id: rest.id || next.find((x) => x.name === p.name)?.id }
-          return sku.id ? setDoc(doc(db, 'products', sku.id), sku, { merge: true }) : Promise.resolve()
+        await Promise.all(finalSkus.map((sku) => {
+          const { purchaseCost, ...rest } = sku || {}
+          return setDoc(doc(db, 'products', sku.id), rest, { merge: true })
         }))
       } catch { /* local state already updated */ }
     }

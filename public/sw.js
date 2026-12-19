@@ -1,4 +1,4 @@
-/* PanTrade B2B — offline service worker (v7).
+/* PanTrade B2B — offline service worker (v9).
    Strategy:
    - HTML navigation (/, /index.html, any navigation request): NETWORK-FIRST.
      A fresh deploy is always tried from the network first, so a new release
@@ -7,13 +7,13 @@
    - /assets/ (hashed JS/CSS): CACHE-FIRST — content hashes change on every
      build, so a cached asset can never be stale.
    - /products/ (local product photos): RUNTIME cache-first ONLY — never
-     precached at install (68 photos would bloat the install); each photo is
+     precached at install (102 photos would bloat the install); each photo is
      cached on first fetch, i.e. when the user scrolls to it.
    - Other same-origin GETs (manifest, icons): network-first with cache
      fallback, so they stay fresh but still work offline.
    Bump CACHE on every release so old caches are deleted on activate.
    Never intercepts Firebase / Google / WhatsApp (cross-origin) calls. */
-const CACHE = 'pantrade-b2b-v8'
+const CACHE = 'pantrade-b2b-v9'
 const CORE = [
   '/',
  '/index.html',

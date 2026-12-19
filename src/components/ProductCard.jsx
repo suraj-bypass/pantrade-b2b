@@ -2,6 +2,7 @@
 import { motion } from 'framer-motion'
 import { Lock, Minus, Plus } from 'lucide-react'
 import { useStore } from '../lib/store'
+import { LOW_STOCK_THRESHOLD } from '../lib/seed'
 import { inr, lineTotals } from '../lib/money'
 import { t } from '../lib/i18n'
 import ProductVisual from './ProductVisual'
@@ -40,7 +41,7 @@ export default function ProductCard({ sku, index = 0, onQuickView, onNeedAuth })
         <span className="absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">
           {sku.catLabel}
         </span>
-        {sku.stock <= 70 && !locked && (
+        {sku.stock <= LOW_STOCK_THRESHOLD && !locked && (
           <span className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
             Low stock
