@@ -473,15 +473,14 @@ export function StoreProvider({ children }) {
     const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(password || '')))
     const hashHex = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, '0')).join('')
     if (hashHex !== ADMIN_PASSWORD_SHA256.toLowerCase()) throw new Error('Galat username ya password.')
-    if (isFirebaseReady()) {
-      const me = state.retailers.find((r) => r.phone === state.session?.phone && r.isAdmin)
-      if (!me) throw new Error('Aapka account admin nahi hai — owner number se login karein.')
-    }
     // Session-scoped unlock: a fresh tab must ask for the login again.
+    // (No retailer-login requirement: the username+password alone is the
+    // gate — the earlier extra check blocked the owner when he opened
+    // /admin in a browser where he wasn't logged in as a retailer.)
     try { sessionStorage.setItem(ADMIN_SESSION_KEY, '1') } catch { /* ignore */ }
     setState((s) => ({ ...s, session: { ...(s.session || { phone: 'admin', shopName: 'Owner' }), isAdmin: true } }))
     return true
-  }, [state.retailers, state.session])
+  }, [])
 
   // --- orders ---
   const placeOrder = useCallback(async (payMode, deliveryDetails) => {
