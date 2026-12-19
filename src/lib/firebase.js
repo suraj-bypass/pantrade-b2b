@@ -6,7 +6,7 @@
 // 'firebase/*' package. The Firebase SDK (~600 KB) is loaded on demand by
 // loadFirebase() via dynamic import(), so it lands in its own chunk and the
 // main JS chunk stays small. Anything that only needs the env-derived
-// constants (DEMO_MODE, DISTRIBUTOR_WHATSAPP, DEMO_ADMIN_PIN) can import
+// constants (DEMO_MODE, DISTRIBUTOR_WHATSAPP, ADMIN_USERNAME) can import
 // this file for free — no Firebase code ships with it.
 const cfg = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
@@ -21,7 +21,16 @@ const cfg = {
 export const DEMO_MODE = !cfg.apiKey || !cfg.projectId
 export const DISTRIBUTOR_WHATSAPP =
   import.meta.env.VITE_DISTRIBUTOR_WHATSAPP || '918429569372'
-export const DEMO_ADMIN_PIN = import.meta.env.VITE_DEMO_ADMIN_PIN || '1234'
+// Admin login (username + password). Credentials come from env vars —
+// the password is stored ONLY as a SHA-256 hash (VITE_ADMIN_PASSWORD_SHA256),
+// never in plaintext, and never in the public repo. Set both vars in Vercel:
+//   VITE_ADMIN_USERNAME=admin
+//   VITE_ADMIN_PASSWORD_SHA256=<sha256 of the password>
+// Without the hash configured, Admin login is refused (no PIN fallback in
+// production). This is an app-level gate: owner costs stay protected by
+// Firestore rules regardless of this login.
+export const ADMIN_USERNAME = import.meta.env.VITE_ADMIN_USERNAME || 'admin'
+export const ADMIN_PASSWORD_SHA256 = import.meta.env.VITE_ADMIN_PASSWORD_SHA256 || ''
 
 // Live Mode = real Firebase keys are configured (Demo Mode otherwise).
 export const isFirebaseReady = () => !DEMO_MODE

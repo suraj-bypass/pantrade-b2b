@@ -1,6 +1,8 @@
 // PanTrade B2B — Owner Admin Panel (/admin, protected route).
-// Demo Mode: owner PIN (VITE_DEMO_ADMIN_PIN) se unlock.
-// Firebase Mode: retailer record par isAdmin flag se.
+// Username + password login (SHA-256 hash in VITE_ADMIN_PASSWORD_SHA256).
+// Bina sahi username-password ke Admin panel nahi khulta — na direct URL
+// se, na logo 5-tap se. Live Mode mein owner retailer record par isAdmin
+// flag bhi zaroori hai. Unlock sirf is tab/session ke liye hota hai.
 import { useMemo, useState } from 'react'
 import { Banknote, Ban, Check, FileDown, ImagePlus, Lock, MapPin, MessageCircle, Package, Phone, Plus, Trash2, Truck, Upload } from 'lucide-react'
 import { useStore } from '../lib/store'
@@ -22,8 +24,10 @@ const EMPTY_PRODUCT = {
 
 export default function AdminPanel() {
   const { session, demoMode, loginAsAdmin, products, costs, orders, retailers, updateOrderStatus, updateProduct, addProduct, bulkImportProducts, deleteProduct, uploadProductPhoto, setRetailerBlocked, showToast, markPaymentReceived } = useStore()
-  const [pin, setPin] = useState('')
-  const [pinError, setPinError] = useState('')
+  const [adminUser, setAdminUser] = useState('')
+  const [adminPass, setAdminPass] = useState('')
+  const [loginError, setLoginError] = useState('')
+  const [loginBusy, setLoginBusy] = useState(false)
   const [tab, setTab] = useState('orders')
   const [form, setForm] = useState(EMPTY_PRODUCT)
   const [editingId, setEditingId] = useState(null)
@@ -132,25 +136,26 @@ export default function AdminPanel() {
         <Lock size={40} className="text-emerald-700 dark:text-emerald-300" />
         <h1 className="mt-3 text-xl font-extrabold text-slate-900 dark:text-white">Owner Admin Panel</h1>
         <p className="mt-1 text-center text-sm text-slate-500">
-          {demoMode
-            ? 'Owner PIN daalein.'
-            : 'Admin access ke liye owner account se login karein.'}
+          Admin access ke liye owner username aur password daalein.
         </p>
-        {demoMode && (
-          <div className="mt-4 w-full space-y-2">
-            <input value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" placeholder="Owner PIN" className="w-full rounded-xl border border-slate-300 px-3 py-3 text-center text-xl font-extrabold tracking-[0.4em] dark:border-white/20 dark:bg-white/5 dark:text-white" />
-            {pinError && <p className="text-center text-sm font-semibold text-red-600">{pinError}</p>}
-            <button
-              onClick={() => {
-                try { loginAsAdmin(pin); showToast('Admin unlock ho gaya.') }
-                catch (e) { setPinError(e.message) }
-              }}
-              className="w-full rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white"
-            >
-              Admin Unlock Karein
-            </button>
-          </div>
-        )}
+        <div className="mt-4 w-full space-y-2">
+          <input value={adminUser} onChange={(e) => setAdminUser(e.target.value)} placeholder="Username" autoComplete="username" className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base dark:border-white/20 dark:bg-white/5 dark:text-white" />
+          <input value={adminPass} onChange={(e) => setAdminPass(e.target.value)} type="password" placeholder="Password" autoComplete="current-password" className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base dark:border-white/20 dark:bg-white/5 dark:text-white" />
+          {loginError && <p className="text-center text-sm font-semibold text-red-600">{loginError}</p>}
+          <button
+            disabled={loginBusy}
+            onClick={async () => {
+              setLoginError('')
+              setLoginBusy(true)
+              try { await loginAsAdmin(adminUser, adminPass); showToast('Admin unlock ho gaya.') }
+              catch (e) { setLoginError(e.message) }
+              finally { setLoginBusy(false) }
+            }}
+            className="w-full rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white disabled:opacity-50"
+          >
+            {loginBusy ? 'Check kar rahe hain…' : 'Admin Login Karein'}
+          </button>
+        </div>
         </div>
       </div>
     )

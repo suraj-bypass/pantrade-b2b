@@ -2,7 +2,7 @@
 // Demo Mode: everything lives in localStorage under `pantrade_react_v2`.
 // Firebase Mode: products / orders / retailers sync with Firestore in real time.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { DEMO_MODE, DEMO_ADMIN_PIN, isFirebaseReady, loadFirebase } from './firebase'
+import { DEMO_MODE, ADMIN_USERNAME, ADMIN_PASSWORD_SHA256, isFirebaseReady, loadFirebase } from './firebase'
 import { LANG_KEY } from './i18n'
 import { SEED_PRODUCTS, SEED_RETAILERS, FREE_DELIVERY_MOV, DELIVERY_FEE, ADMIN_ACTION_TO_STATUS } from './seed'
 import { cartTotals, lineTotals } from './money'
@@ -461,19 +461,25 @@ export function StoreProvider({ children }) {
     })
   }, [])
 
-  const loginAsAdmin = useCallback((pin) => {
-    if (DEMO_MODE || !isFirebaseReady()) {
-      if (String(pin) !== String(DEMO_ADMIN_PIN)) throw new Error('Galat PIN.')
-      // Session-scoped unlock: a fresh tab must ask for the PIN again.
-      try { sessionStorage.setItem(ADMIN_SESSION_KEY, '1') } catch { /* ignore */ }
-      setState((s) => ({ ...s, session: { ...(s.session || { phone: 'admin', shopName: 'Owner' }), isAdmin: true } }))
-      return true
+  // Admin login: username + password. The password is checked as a SHA-256
+  // hash against VITE_ADMIN_PASSWORD_SHA256 (set in Vercel env vars) — the
+  // old 4-digit PIN no longer unlocks Admin anywhere. Session-scoped: a
+  // fresh tab must log in again. In Live Mode the retailer record flagged
+  // isAdmin is still required as well, so a leaked password alone is not
+  // enough — the login must come from the owner's retailer account.
+  const loginAsAdmin = useCallback(async (username, password) => {
+    if (!ADMIN_PASSWORD_SHA256) throw new Error('Admin password set nahi hai — owner se sampark karein.')
+    if (String(username || '').trim() !== ADMIN_USERNAME) throw new Error('Galat username ya password.')
+    const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(password || '')))
+    const hashHex = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, '0')).join('')
+    if (hashHex !== ADMIN_PASSWORD_SHA256.toLowerCase()) throw new Error('Galat username ya password.')
+    if (isFirebaseReady()) {
+      const me = state.retailers.find((r) => r.phone === state.session?.phone && r.isAdmin)
+      if (!me) throw new Error('Aapka account admin nahi hai — owner number se login karein.')
     }
-    // Firebase mode: admin is granted by a retailer record flagged isAdmin (set in console)
-    const me = state.retailers.find((r) => r.phone === state.session?.phone && r.isAdmin)
-    if (!me) throw new Error('Aapka account admin nahi hai.')
+    // Session-scoped unlock: a fresh tab must ask for the login again.
     try { sessionStorage.setItem(ADMIN_SESSION_KEY, '1') } catch { /* ignore */ }
-    setState((s) => ({ ...s, session: { ...s.session, isAdmin: true } }))
+    setState((s) => ({ ...s, session: { ...(s.session || { phone: 'admin', shopName: 'Owner' }), isAdmin: true } }))
     return true
   }, [state.retailers, state.session])
 
