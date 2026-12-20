@@ -9,6 +9,8 @@ import { TopTabBar } from '../App'
 import { ADMIN_ACTION_TO_STATUS, LOW_STOCK_THRESHOLD, NEXT_ADMIN_ACTION } from '../lib/seed'
 import { buildCsvTemplate, buildJsonTemplate, parseImportText } from '../lib/import'
 import { inr, ownerProfit } from '../lib/money'
+import { groupOrdersByArea } from '../lib/delivery'
+import { computeReorderList } from '../lib/reorder'
 import ConfirmDialog from '../components/ConfirmDialog'
 
 const EMPTY_PRODUCT = {
@@ -19,6 +21,99 @@ const EMPTY_PRODUCT = {
   // purchaseCost is OPTIONAL and strictly Admin-only — never shown in the
   // retailer app, Quick-View, cart, or WhatsApp message.
   purchaseCost: '',
+}
+
+// Admin order card (Orders tab mein use hota hai — open orders area-wise
+// grouped dikhte hain, Delivered/Cancelled alag section mein).
+function AdminOrderCard({ o, products, mapsHrefFor, statusUpdateText, markPaymentReceived, showToast, onStatus }) {
+  return (
+<article key={o.id} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-[#14211a]">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-extrabold text-slate-900 dark:text-white">{o.id} · {o.shopName}</p>
+                  <p className="text-xs text-slate-500">{o.phone} · {new Date(o.createdAt).toLocaleString('en-IN')} · {o.payMode}</p>
+                </div>
+                <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">{o.status}</span>
+              </div>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                Picking: {o.items.map((it) => {
+                  const sku = products.find((p) => p.id === it.skuId)
+                  return `${sku ? sku.name : it.skuId} × ${it.qty}`
+                }).join(' · ')}
+              </p>
+              <p className="mt-1 text-sm font-extrabold text-emerald-700 dark:text-emerald-300">Total {inr(o.grandTotal)}</p>
+              {o.delivery && (o.delivery.address || o.delivery.mapsUrl) && (
+                <div className="mt-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600 dark:bg-white/5 dark:text-slate-300">
+                  <p className="font-bold text-slate-900 dark:text-white">Delivery Address</p>
+                  <p>{o.delivery.address}{o.delivery.landmark ? `, ${o.delivery.landmark}` : ''}</p>
+                  {o.delivery.altPhone && <p>Alternate No: +91 {o.delivery.altPhone}</p>}
+                  {o.delivery.email && <p>Email: {o.delivery.email}</p>}
+                  {o.delivery.note && <p>Note: {o.delivery.note}</p>}
+                  {mapsHrefFor(o.delivery) && (
+                    <a href={mapsHrefFor(o.delivery)} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white">
+                      <MapPin size={13} /> Maps Mein Kholein
+                    </a>
+                  )}
+                </div>
+              )}
+              {/* 1-tap Call / WhatsApp status update + Payment Received (Cash/UPI only) */}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {/^\d{10}$/.test(String(o.phone || '').replace(/\D/g, '')) && (
+                  <>
+                    <a href={`tel:+91${String(o.phone).replace(/\D/g, '')}`} className="flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white dark:bg-white dark:text-slate-900">
+                      <Phone size={13} /> Call Karein
+                    </a>
+                    <a
+                      href={`https://wa.me/91${String(o.phone).replace(/\D/g, '')}?text=${encodeURIComponent(statusUpdateText(o))}`}
+                      target="_blank" rel="noreferrer"
+                      className="flex items-center gap-1 rounded-xl bg-[#128c4a] px-3 py-2 text-xs font-bold text-white"
+                    >
+                      <MessageCircle size={13} /> WhatsApp Status Update
+                    </a>
+                  </>
+                )}
+                {o.paymentReceived ? (
+                  <span className="flex items-center gap-1 rounded-xl bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">
+                    <Banknote size={13} /> Payment Received — {o.paymentMethod || o.payMode}
+                    <button onClick={() => { markPaymentReceived(o.id, ''); showToast('Payment mark hata diya.') }} className="ml-1 underline">Undo</button>
+                  </span>
+                ) : (
+                  <>
+                    {/* Payment receipt is restricted to the order's own pay
+                        mode (bug fix: a COD order could be marked UPI with
+                        no validation). Only the matching button is shown. */}
+                    <span className="w-full text-[11px] font-semibold text-slate-500">Payment mode: {o.payMode}</span>
+                    {!/upi/i.test(o.payMode || '') && (
+                      <button onClick={() => { markPaymentReceived(o.id, 'Cash'); showToast(`${o.id} — Cash payment received.`) }} className="flex items-center gap-1 rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-700 ring-1 ring-slate-300 dark:bg-white/10 dark:text-white dark:ring-white/20">
+                        <Banknote size={13} /> Cash Mila
+                      </button>
+                    )}
+                    {/upi/i.test(o.payMode || '') && (
+                      <button onClick={() => { markPaymentReceived(o.id, 'UPI'); showToast(`${o.id} — UPI payment received.`) }} className="flex items-center gap-1 rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-700 ring-1 ring-slate-300 dark:bg-white/10 dark:text-white dark:ring-white/20">
+                        <Banknote size={13} /> UPI Mila
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+              {/* Status flow, sequence-gated: only the NEXT valid step is
+                  offered (with a confirm), and Delivered/Cancelled orders
+                  show no further buttons. The old 'Accept' button mapped to
+                  'Placed' — the status the order already had — so it only
+                  toasted and changed nothing; it is gone. */}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {NEXT_ADMIN_ACTION[o.status] ? (
+                  <button onClick={() => onStatus(o, NEXT_ADMIN_ACTION[o.status])} className="flex items-center gap-1 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white">
+                    {NEXT_ADMIN_ACTION[o.status] === 'Dispatch' ? <Truck size={13} /> : <Check size={13} />} {NEXT_ADMIN_ACTION[o.status]}
+                  </button>
+                ) : (
+                  <span className="text-xs font-bold text-slate-500">
+                    {o.status === 'Delivered' ? 'Order deliver ho gaya — aage koi step nahi.' : 'Order cancelled hai — aage koi step nahi.'}
+                  </span>
+                )}
+              </div>
+            </article>
+  )
 }
 
 export default function AdminPanel() {
@@ -124,6 +219,13 @@ export default function AdminPanel() {
     return [...map.values()].sort((a, b) => b.qty - a.qty)
   }, [orders])
   const openOrdersCount = orders.filter((o) => o.status !== 'Cancelled' && o.status !== 'Delivered').length
+
+  // Delivery Batching: open orders area ke hisab se grouped (ek trip = ek area).
+  const openOrders = useMemo(() => orders.filter((o) => o.status !== 'Cancelled' && o.status !== 'Delivered'), [orders])
+  const closedOrders = useMemo(() => orders.filter((o) => o.status === 'Cancelled' || o.status === 'Delivered'), [orders])
+  const areaGroups = useMemo(() => groupOrdersByArea(openOrders), [openOrders])
+  // Smart Reorder: pichle 30 din ki bikri se reorder point nikalta hai.
+  const reorderInfo = useMemo(() => computeReorderList(products, orders), [products, orders])
 
   if (!isAdmin) {
     return (
@@ -251,94 +353,27 @@ export default function AdminPanel() {
       {tab === 'orders' && (
         <div className="mt-4 space-y-3">
           {orders.length === 0 && <p className="rounded-2xl bg-white p-6 text-center text-sm text-slate-500 dark:bg-[#14211a]">Abhi tak koi order nahi aaya.</p>}
-          {orders.map((o) => (
-            <article key={o.id} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-[#14211a]">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="font-extrabold text-slate-900 dark:text-white">{o.id} · {o.shopName}</p>
-                  <p className="text-xs text-slate-500">{o.phone} · {new Date(o.createdAt).toLocaleString('en-IN')} · {o.payMode}</p>
-                </div>
-                <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">{o.status}</span>
+          {/* Delivery Batching: open orders area ke hisab se grouped hain —
+              ek hi trip mein ek area ke saare orders. */}
+          {areaGroups.map((g) => (
+            <div key={g.area} className="space-y-3">
+              <div className="flex items-center justify-between rounded-2xl bg-emerald-700 px-4 py-2.5 text-white">
+                <span className="flex items-center gap-1.5 text-sm font-extrabold"><MapPin size={15} /> {g.area}</span>
+                <span className="text-xs font-bold">{g.orders.length} orders · {g.totalItems} items</span>
               </div>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                Picking: {o.items.map((it) => {
-                  const sku = products.find((p) => p.id === it.skuId)
-                  return `${sku ? sku.name : it.skuId} × ${it.qty}`
-                }).join(' · ')}
-              </p>
-              <p className="mt-1 text-sm font-extrabold text-emerald-700 dark:text-emerald-300">Total {inr(o.grandTotal)}</p>
-              {o.delivery && (o.delivery.address || o.delivery.mapsUrl) && (
-                <div className="mt-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600 dark:bg-white/5 dark:text-slate-300">
-                  <p className="font-bold text-slate-900 dark:text-white">Delivery Address</p>
-                  <p>{o.delivery.address}{o.delivery.landmark ? `, ${o.delivery.landmark}` : ''}</p>
-                  {o.delivery.altPhone && <p>Alternate No: +91 {o.delivery.altPhone}</p>}
-                  {o.delivery.email && <p>Email: {o.delivery.email}</p>}
-                  {o.delivery.note && <p>Note: {o.delivery.note}</p>}
-                  {mapsHrefFor(o.delivery) && (
-                    <a href={mapsHrefFor(o.delivery)} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white">
-                      <MapPin size={13} /> Maps Mein Kholein
-                    </a>
-                  )}
-                </div>
-              )}
-              {/* 1-tap Call / WhatsApp status update + Payment Received (Cash/UPI only) */}
-              <div className="mt-3 flex flex-wrap gap-2">
-                {/^\d{10}$/.test(String(o.phone || '').replace(/\D/g, '')) && (
-                  <>
-                    <a href={`tel:+91${String(o.phone).replace(/\D/g, '')}`} className="flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white dark:bg-white dark:text-slate-900">
-                      <Phone size={13} /> Call Karein
-                    </a>
-                    <a
-                      href={`https://wa.me/91${String(o.phone).replace(/\D/g, '')}?text=${encodeURIComponent(statusUpdateText(o))}`}
-                      target="_blank" rel="noreferrer"
-                      className="flex items-center gap-1 rounded-xl bg-[#128c4a] px-3 py-2 text-xs font-bold text-white"
-                    >
-                      <MessageCircle size={13} /> WhatsApp Status Update
-                    </a>
-                  </>
-                )}
-                {o.paymentReceived ? (
-                  <span className="flex items-center gap-1 rounded-xl bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">
-                    <Banknote size={13} /> Payment Received — {o.paymentMethod || o.payMode}
-                    <button onClick={() => { markPaymentReceived(o.id, ''); showToast('Payment mark hata diya.') }} className="ml-1 underline">Undo</button>
-                  </span>
-                ) : (
-                  <>
-                    {/* Payment receipt is restricted to the order's own pay
-                        mode (bug fix: a COD order could be marked UPI with
-                        no validation). Only the matching button is shown. */}
-                    <span className="w-full text-[11px] font-semibold text-slate-500">Payment mode: {o.payMode}</span>
-                    {!/upi/i.test(o.payMode || '') && (
-                      <button onClick={() => { markPaymentReceived(o.id, 'Cash'); showToast(`${o.id} — Cash payment received.`) }} className="flex items-center gap-1 rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-700 ring-1 ring-slate-300 dark:bg-white/10 dark:text-white dark:ring-white/20">
-                        <Banknote size={13} /> Cash Mila
-                      </button>
-                    )}
-                    {/upi/i.test(o.payMode || '') && (
-                      <button onClick={() => { markPaymentReceived(o.id, 'UPI'); showToast(`${o.id} — UPI payment received.`) }} className="flex items-center gap-1 rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-700 ring-1 ring-slate-300 dark:bg-white/10 dark:text-white dark:ring-white/20">
-                        <Banknote size={13} /> UPI Mila
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-              {/* Status flow, sequence-gated: only the NEXT valid step is
-                  offered (with a confirm), and Delivered/Cancelled orders
-                  show no further buttons. The old 'Accept' button mapped to
-                  'Placed' — the status the order already had — so it only
-                  toasted and changed nothing; it is gone. */}
-              <div className="mt-3 flex flex-wrap gap-2">
-                {NEXT_ADMIN_ACTION[o.status] ? (
-                  <button onClick={() => setStatusTarget({ order: o, action: NEXT_ADMIN_ACTION[o.status] })} className="flex items-center gap-1 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white">
-                    {NEXT_ADMIN_ACTION[o.status] === 'Dispatch' ? <Truck size={13} /> : <Check size={13} />} {NEXT_ADMIN_ACTION[o.status]}
-                  </button>
-                ) : (
-                  <span className="text-xs font-bold text-slate-500">
-                    {o.status === 'Delivered' ? 'Order deliver ho gaya — aage koi step nahi.' : 'Order cancelled hai — aage koi step nahi.'}
-                  </span>
-                )}
-              </div>
-            </article>
+              {g.orders.map((o) => (
+                <AdminOrderCard key={o.id} o={o} products={products} mapsHrefFor={mapsHrefFor} statusUpdateText={statusUpdateText} markPaymentReceived={markPaymentReceived} showToast={showToast} onStatus={(order, action) => setStatusTarget({ order, action })} />
+              ))}
+            </div>
           ))}
+          {closedOrders.length > 0 && (
+            <div className="space-y-3 pt-2">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-slate-500">Pehle ke orders (Delivered / Cancelled)</p>
+              {closedOrders.map((o) => (
+                <AdminOrderCard key={o.id} o={o} products={products} mapsHrefFor={mapsHrefFor} statusUpdateText={statusUpdateText} markPaymentReceived={markPaymentReceived} showToast={showToast} onStatus={(order, action) => setStatusTarget({ order, action })} />
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -360,6 +395,51 @@ export default function AdminPanel() {
               </div>
             )}
             <p className="mt-2 text-xs text-slate-500">Rate &amp; Stock tab se stock turant badha sakte hain.</p>
+          </div>
+          {/* Smart Reorder: pichle 30 din ki bikri se reorder point.
+              Reorder Point = roz ki bikri × 2 din + safety stock (kam se kam 5). */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-[#14211a]">
+            <h2 className="font-extrabold text-slate-900 dark:text-white">Smart Reorder — Reorder Karna Hai</h2>
+            <p className="mt-0.5 text-xs text-slate-500">Pichle 30 din ki bikri se ginna gaya hai — sabse pehle wo product jiska stock sabse kam din chalega.</p>
+            {reorderInfo.hasHistory ? (
+              reorderInfo.reorder.length === 0 ? (
+                <p className="mt-2 text-sm text-slate-500">Koi product reorder point par nahi hai — stock bikri ke hisab se theek hai.</p>
+              ) : (
+                <div className="mt-2 space-y-1">
+                  {reorderInfo.reorder.map((r) => (
+                    <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        {r.name}
+                        {r.daysLeft <= 2 ? (
+                          <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700 dark:bg-red-900 dark:text-red-200">Turant</span>
+                        ) : r.daysLeft <= 5 ? (
+                          <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-900 dark:text-amber-200">Jaldi</span>
+                        ) : null}
+                      </span>
+                      <span className="shrink-0 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        Stock {r.stock} · Roz {r.avgDaily.toFixed(1)} · Reorder {r.reorderPoint} · {r.daysLeft < 1 ? '1 din se kam chalega' : `${r.daysLeft.toFixed(1)} din chalega`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : (
+              <div className="mt-2">
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">Abhi sale history kam hai - Low Stock dikhaya ja raha hai.</p>
+                {lowStock.length === 0 ? (
+                  <p className="mt-2 text-sm text-slate-500">Koi product low stock mein nahi hai.</p>
+                ) : (
+                  <div className="mt-2 space-y-1">
+                    {lowStock.map((p) => (
+                      <div key={p.id} className="flex justify-between gap-2 text-sm">
+                        <span className="font-bold text-slate-900 dark:text-white">{p.name}</span>
+                        <span className="shrink-0 font-bold text-red-600">Stock {p.stock} · {inr(p.baseRate)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-[#14211a]">
             <h2 className="font-extrabold text-slate-900 dark:text-white">Master Picking List — {openOrdersCount} open orders</h2>
