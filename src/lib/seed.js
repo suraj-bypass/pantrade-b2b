@@ -135,9 +135,6 @@ export const SEED_RETAILERS = [
   { id: 'RET-DEMO-02', phone: '9123456780', shopName: 'Demo General Store', tradeId: '', declared18: true, declared100Yard: true, tobaccoEligible: true, blocked: false, createdAt: Date.now() },
 ]
 
-export const FREE_DELIVERY_MOV = 1000 // subtotal value
-export const DELIVERY_FEE = 49
-
 export const ORDER_STATUSES = ['Placed', 'Packed', 'Out for Delivery', 'Delivered']
 // NOTE: 'Accept' was removed — it mapped to 'Placed' (the status the order
 // already had), so the button only showed a toast and changed nothing.
