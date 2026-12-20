@@ -4,7 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { DEMO_MODE, ADMIN_USERNAME, ADMIN_PASSWORD_SHA256, isFirebaseReady, loadFirebase } from './firebase'
 import { LANG_KEY } from './i18n'
-import { SEED_PRODUCTS, SEED_RETAILERS, FREE_DELIVERY_MOV, DELIVERY_FEE, ADMIN_ACTION_TO_STATUS } from './seed'
+import { SEED_PRODUCTS, SEED_RETAILERS, ADMIN_ACTION_TO_STATUS } from './seed'
 import { cartTotals, lineTotals } from './money'
 
 const LS_KEY = 'pantrade_react_v2'
@@ -317,8 +317,11 @@ export function StoreProvider({ children }) {
   const session = state.session
   const cart = state.cart
   const totals = useMemo(() => cartTotals(products, cart), [products, cart])
-  const deliveryFee = totals.subtotal >= FREE_DELIVERY_MOV || totals.count === 0 ? 0 : DELIVERY_FEE
-  const grandTotal = totals.total + deliveryFee
+  // No delivery fee, no minimum order: delivery hamesha 0, Total Payable
+  // sirf products ka yog. (deliveryFee field sirf purane orders ke saath
+  // compat ke liye 0 ke roop mein rakha hai.)
+  const deliveryFee = 0
+  const grandTotal = totals.total
 
   // --- cart ---
   // Every cart change also writes the cart into the per-phone `carts` map,
@@ -553,7 +556,6 @@ export function StoreProvider({ children }) {
     // A blocked retailer cannot order at all.
     if (session?.blocked) throw new Error('Aapka account block hai — order place nahi ho sakta. Owner se sampark karein.')
     const t = cartTotals(products, cart)
-    const fee = t.subtotal >= FREE_DELIVERY_MOV ? 0 : DELIVERY_FEE
     // Skip cart lines whose SKU no longer exists (deleted in Admin while
     // it sat in the cart) — lineTotals would throw on an undefined SKU
     // and the whole order would fail.
@@ -580,7 +582,7 @@ export function StoreProvider({ children }) {
       shopName: session?.shopName || 'Guest Dukaan',
       items,
       delivery,
-      deliveryFee: fee, grandTotal: t.total + fee,
+      deliveryFee: 0, grandTotal: t.total,
       payMode, status: 'Placed', createdAt: Date.now(),
       // Strictly Cash / UPI on Delivery only. Payment is
       // marked received by the owner (Admin) after delivery.

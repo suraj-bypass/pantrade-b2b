@@ -8,7 +8,7 @@ export const STRINGS = {
   ordersKhata: { hi: 'Orders & Khata', dev: 'ऑर्डर और खाता' },
   admin: { hi: 'Admin', dev: 'एडमिन' },
   searchPh: { hi: 'Product, HSN ya brand khojein…', dev: 'प्रोडक्ट, HSN या ब्रांड खोजें…' },
-  productsCount: { hi: '{n} products · ₹1,000+ par FREE delivery', dev: '{n} प्रोडक्ट · ₹1,000+ पर FREE डिलीवरी' },
+  productsCount: { hi: '{n} products', dev: '{n} प्रोडक्ट' },
   subtitle: { hi: 'Wholesale Supply Portal · B2B · 18+', dev: 'थोक सप्लाई पोर्टल · B2B · 18+' },
   login: { hi: 'Login', dev: 'लॉगिन' },
   logout: { hi: 'Logout', dev: 'लॉगआउट' },

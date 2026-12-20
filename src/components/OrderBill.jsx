@@ -44,7 +44,6 @@ export default function OrderBill({ order, products }) {
         </table>
         <div className="mt-3 space-y-1 text-sm">
           <div className="flex justify-between"><span>Subtotal</span><b>{inr(subtotal)}</b></div>
-          <div className="flex justify-between"><span>Delivery</span><b>{order.deliveryFee === 0 ? 'FREE' : inr(order.deliveryFee)}</b></div>
           <div className="flex justify-between border-t pt-2 text-base"><span className="font-bold">Total Payable</span><b>{inr(order.grandTotal)}</b></div>
         </div>
         <p className="mt-4 text-xs text-slate-500">Net wholesale rates. B2B trade only, 18+. Tobacco products sirf logged-in 18+ retailers ke liye hain.</p>

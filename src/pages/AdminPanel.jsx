@@ -227,7 +227,8 @@ export default function AdminPanel() {
   const isAdmin = !!session?.isAdmin
   const todayTotal = useMemo(
     () => orders.filter((o) => new Date(o.createdAt).toDateString() === new Date().toDateString())
-      .reduce((s, o) => s + o.grandTotal, 0),
+      // Sale = sirf products ka yog (items ke totals se) — koi delivery fee nahi.
+      .reduce((s, o) => s + (o.items || []).reduce((a, it) => a + (it.total || 0), 0), 0),
     [orders],
   )
   // Owner private analytics (Admin only): today's sale + Owner Net Profit

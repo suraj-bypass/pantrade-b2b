@@ -6,7 +6,6 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Banknote, CheckCircle2, MapPin, Minus, Navigation, Plus, Smartphone, Trash2, Truck, X } from 'lucide-react'
 import { useStore } from '../lib/store'
 import { DISTRIBUTOR_WHATSAPP } from '../lib/firebase'
-import { FREE_DELIVERY_MOV, DELIVERY_FEE } from '../lib/seed'
 import { buildOrderMessage, bulkNudge, inr, lineTotals } from '../lib/money'
 import { t } from '../lib/i18n'
 import ConfirmDialog from './ConfirmDialog'
@@ -14,7 +13,7 @@ import ConfirmDialog from './ConfirmDialog'
 const EMPTY_DELIVERY = { address: '', landmark: '', lat: null, lng: null, mapsUrl: '', altPhone: '', email: '', note: '' }
 
 export default function CartDrawer({ open, onClose, onNeedAuth }) {
-  const { session, products, cart, totals, deliveryFee, grandTotal, decrementQty, setQty, clearCart, placeOrder, showToast, delivery: savedDelivery, saveDelivery, lang } = useStore()
+  const { session, products, cart, totals, grandTotal, decrementQty, setQty, clearCart, placeOrder, showToast, delivery: savedDelivery, saveDelivery, lang } = useStore()
   const [payMode, setPayMode] = useState('Cash on Delivery')
   const [placing, setPlacing] = useState(false)
   const [placed, setPlaced] = useState(null)
@@ -45,8 +44,6 @@ export default function CartDrawer({ open, onClose, onNeedAuth }) {
   const items = Object.entries(cart)
     .map(([id, qty]) => ({ sku: products.find((p) => p.id === id), qty }))
     .filter((x) => x.sku && x.qty > 0)
-
-  const progress = Math.min(100, (totals.subtotal / FREE_DELIVERY_MOV) * 100)
 
   // Smart Cart Nudge: items near their bulk slab (rate savings only, no profit)
   const nudges = items
@@ -166,18 +163,6 @@ export default function CartDrawer({ open, onClose, onNeedAuth }) {
             ) : (
               <>
                 <div className="flex-1 overflow-y-auto px-4 pb-4 pt-4">
-                  {/* Free delivery progress — threshold is on subtotal. */}
-                  <div className="rounded-2xl bg-emerald-50 p-3 dark:bg-emerald-900/30">
-                    <div className="flex justify-between text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                      <span>{deliveryFee === 0 ? 'FREE delivery unlock ho gaya!' : `${inr(FREE_DELIVERY_MOV - totals.subtotal)} aur — FREE delivery`}</span>
-                      <span>Subtotal {inr(totals.subtotal)} / {inr(FREE_DELIVERY_MOV)}</span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-emerald-800 dark:text-emerald-200">FREE delivery ₹1,000+ subtotal par milti hai · Total Payable {inr(grandTotal)}</p>
-                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-emerald-200 dark:bg-emerald-900">
-                      <div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${progress}%` }} />
-                    </div>
-                  </div>
-
                   {/* Smart Cart Nudge — bulk slab ke paas wale items (sirf rate/bachat) */}
                   {nudges.map(({ sku, qty, nudge }) => (
                     <div key={sku.id} className="mt-3 flex items-center justify-between gap-2 rounded-2xl border-2 border-amber-500 bg-amber-50 p-3 dark:bg-amber-900/30">
@@ -293,7 +278,6 @@ export default function CartDrawer({ open, onClose, onNeedAuth }) {
                 <div className="border-t border-slate-200 p-4 pb-24 dark:border-white/10">
                   <div className="space-y-1 text-sm">
                     <div className="flex justify-between"><span className="text-slate-500">Subtotal</span><b>{inr(totals.subtotal)}</b></div>
-                    <div className="flex justify-between"><span className="text-slate-500">Delivery</span><b>{deliveryFee === 0 ? 'FREE' : inr(DELIVERY_FEE)}</b></div>
                     <div className="flex justify-between border-t border-slate-200 pt-2 text-base dark:border-white/10"><span className="font-bold">{t(lang, 'totalPayable')}</span><b className="text-emerald-700 dark:text-emerald-300">{inr(grandTotal)}</b></div>
                   </div>
                   <button onClick={doPlace} disabled={placing} className="mt-3 w-full rounded-xl bg-emerald-700 py-3.5 text-sm font-bold text-white disabled:opacity-50">

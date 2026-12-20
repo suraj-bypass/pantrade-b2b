@@ -1,5 +1,6 @@
 // PanTrade B2B — pricing (net wholesale rates only).
-// Total Payable = Sum of (Unit Rate x Qty) + delivery fee (FREE at ₹1,000+ subtotal).
+// Total Payable = Sum of (Unit Rate x Qty). No delivery fee, no minimum
+// order — single packet (1 unit) se bhi order hota hai.
 // Unit rate is baseRate, or bulkRate once qty reaches bulkThreshold.
 export const inr = (n) =>
   '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN')
@@ -48,7 +49,6 @@ export function ownerProfit(orders, products, { todayOnly = false, costs = null 
   for (const o of orders || []) {
     if (todayOnly && new Date(o.createdAt).toDateString() !== today) continue
     count++
-    sale += o.grandTotal || 0
     for (const it of o.items || []) {
       const sku = products.find((p) => p.id === it.skuId)
       wholesale += it.total || 0
@@ -57,6 +57,9 @@ export function ownerProfit(orders, products, { todayOnly = false, costs = null 
       else partial = true
     }
   }
+  // Sale = sirf products ka yog (koi delivery fee nahi — grandTotal bhi
+  // products-only hai, par purane orders ke grandTotal mein fee ho sakti hai).
+  sale = wholesale
   return { sale, wholesale, purchaseCost, ownerProfit: wholesale - purchaseCost, orders: count, partial }
 }
 
@@ -100,7 +103,6 @@ export function buildOrderMessage(order, products) {
     ...lines,
     ...deliveryLines,
     '',
-    `Delivery: ${order.deliveryFee === 0 ? 'FREE' : inr(order.deliveryFee)}`,
     `Total Payable: ${inr(order.grandTotal)}`,
   ].join('\n')
 }
