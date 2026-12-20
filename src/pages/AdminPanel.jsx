@@ -23,6 +23,9 @@ const EMPTY_PRODUCT = {
   purchaseCost: '',
 }
 
+// "Aaj ki Trip" mein sirf aaj ke khule orders aate hain.
+const TRIP_OPEN_STATUSES = ['Placed', 'Packed', 'Out for Delivery']
+
 // Admin order card (Orders tab mein use hota hai — open orders area-wise
 // grouped dikhte hain, Delivered/Cancelled alag section mein).
 function AdminOrderCard({ o, products, mapsHrefFor, statusUpdateText, markPaymentReceived, showToast, onStatus }) {
@@ -116,13 +119,65 @@ function AdminOrderCard({ o, products, mapsHrefFor, statusUpdateText, markPaymen
   )
 }
 
+// "Aaj ki Trip" order card: delivery ke waqt owner ko jo chahiye — dukaan,
+// phone (1-tap Call), address + Maps, items, Total, payment status (sirf
+// dikhata hai — payment mark karne ka button Orders tab mein hi hai, yahan
+// duplicate nahi) aur ek bada "Delivered Kar Diya" button (confirm ke saath,
+// seedha Delivered — Pack/Dispatch skip karke, kyunki owner khud delivery
+// karke aaya hai).
+function TripOrderCard({ o, products, mapsHrefFor, onDelivered }) {
+  return (
+    <article className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-[#14211a]">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="font-extrabold text-slate-900 dark:text-white">{o.id} · {o.shopName}</p>
+          <p className="text-xs text-slate-500">{o.phone} · {new Date(o.createdAt).toLocaleString('en-IN')} · {o.status}</p>
+        </div>
+        <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">{o.status}</span>
+      </div>
+      <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+        {o.items.map((it) => {
+          const sku = products.find((p) => p.id === it.skuId)
+          return `${sku ? sku.name : it.skuId} × ${it.qty}`
+        }).join(' · ')}
+      </p>
+      <p className="mt-1 text-sm font-extrabold text-emerald-700 dark:text-emerald-300">Total Payable {inr(o.grandTotal)}</p>
+      <p className="mt-1 text-xs font-bold text-slate-600 dark:text-slate-300">
+        Payment: {o.payMode} · {o.paymentReceived ? `Payment mil gaya — ${o.paymentMethod || o.payMode}` : 'Payment abhi nahi mila'}
+      </p>
+      {o.delivery && (o.delivery.address || o.delivery.mapsUrl) && (
+        <div className="mt-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600 dark:bg-white/5 dark:text-slate-300">
+          <p className="font-bold text-slate-900 dark:text-white">Delivery Address</p>
+          <p>{o.delivery.address}{o.delivery.landmark ? `, ${o.delivery.landmark}` : ''}</p>
+          {o.delivery.note && <p>Note: {o.delivery.note}</p>}
+          <div className="mt-2 flex flex-wrap gap-2">
+            {/^\d{10}$/.test(String(o.phone || '').replace(/\D/g, '')) && (
+              <a href={`tel:+91${String(o.phone).replace(/\D/g, '')}`} className="flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white dark:bg-white dark:text-slate-900">
+                <Phone size={13} /> Call Karein
+              </a>
+            )}
+            {mapsHrefFor(o.delivery) && (
+              <a href={mapsHrefFor(o.delivery)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white">
+                <MapPin size={13} /> Maps Mein Kholein
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+      <button onClick={() => onDelivered(o)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-extrabold text-white">
+        <Check size={17} /> Delivered Kar Diya
+      </button>
+    </article>
+  )
+}
+
 export default function AdminPanel() {
   const { session, demoMode, loginAsAdmin, products, costs, orders, retailers, updateOrderStatus, updateProduct, addProduct, bulkImportProducts, deleteProduct, uploadProductPhoto, setRetailerBlocked, showToast, markPaymentReceived } = useStore()
   const [adminUser, setAdminUser] = useState('')
   const [adminPass, setAdminPass] = useState('')
   const [loginError, setLoginError] = useState('')
   const [loginBusy, setLoginBusy] = useState(false)
-  const [tab, setTab] = useState('orders')
+  const [tab, setTab] = useState('trip')
   const [form, setForm] = useState(EMPTY_PRODUCT)
   const [editingId, setEditingId] = useState(null)
   const [uploading, setUploading] = useState(false)
@@ -226,6 +281,19 @@ export default function AdminPanel() {
   const areaGroups = useMemo(() => groupOrdersByArea(openOrders), [openOrders])
   // Smart Reorder: pichle 30 din ki bikri se reorder point nikalta hai.
   const reorderInfo = useMemo(() => computeReorderList(products, orders), [products, orders])
+
+  // "Aaj ki Trip": sirf aaj ke khule orders (Placed / Packed / Out for
+  // Delivery), area ke hisab se grouped — ek trip = ek area. Owner khud
+  // delivery karta hai, isliye ye uski subah ki checklist hai. Delivered
+  // hote hi order list se hat jata hai aur progress badhti hai.
+  const tripToday = useMemo(() => orders.filter((o) => new Date(o.createdAt).toDateString() === new Date().toDateString()), [orders])
+  const tripOpen = useMemo(() => tripToday.filter((o) => TRIP_OPEN_STATUSES.includes(o.status)), [tripToday])
+  const tripDeliveredCount = tripToday.filter((o) => o.status === 'Delivered').length
+  const tripGroups = useMemo(() => groupOrdersByArea(tripOpen), [tripOpen])
+  // Aaj collect karna hai: aaj ke khule orders mein se sirf wo jin ki payment abhi nahi mili.
+  const tripCollect = useMemo(() => tripOpen.filter((o) => !o.paymentReceived).reduce((s, o) => s + (o.grandTotal || 0), 0), [tripOpen])
+  // Pichle din ke khule orders Trip mein nahi aate — owner ko batana zaroori hai ki wo Order Queue mein hain.
+  const tripOlderOpenCount = useMemo(() => orders.filter((o) => new Date(o.createdAt).toDateString() !== new Date().toDateString() && TRIP_OPEN_STATUSES.includes(o.status)).length, [orders])
 
   if (!isAdmin) {
     return (
@@ -336,6 +404,7 @@ export default function AdminPanel() {
 
       <div className="no-scrollbar mt-4 flex gap-2 overflow-x-auto">
         {[
+          ['trip', 'Aaj ki Trip'],
           ['orders', 'Order Queue'],
           ['stock', 'Stock & Picking'],
           ['rates', 'Rate & Stock'],
@@ -348,6 +417,46 @@ export default function AdminPanel() {
           </button>
         ))}
       </div>
+
+      {/* --- Aaj ki Trip: aaj ke khule orders, area-wise — owner ki delivery checklist --- */}
+      {tab === 'trip' && (
+        <div className="mt-4 space-y-3">
+          <div className="rounded-2xl border-2 border-emerald-700 bg-emerald-50 p-4 dark:bg-emerald-900/20">
+            <p className="flex items-center gap-2 text-base font-extrabold text-emerald-900 dark:text-emerald-100"><Truck size={18} /> Aaj ki Trip</p>
+            <p className="mt-1 text-sm font-bold text-slate-700 dark:text-slate-200">
+              {tripDeliveredCount + tripOpen.length === 0
+                ? 'Aaj koi delivery nahi hai.'
+                : `${tripDeliveredCount}/${tripDeliveredCount + tripOpen.length} delivered`}
+            </p>
+            <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
+              Aaj collect karna hai: <b className="text-emerald-700 dark:text-emerald-300">{inr(tripCollect)}</b>
+              {tripCollect === 0 && tripOpen.length > 0 ? ' (saare khule orders ki payment mil gayi hai)' : ''}
+            </p>
+            {tripOlderOpenCount > 0 && (
+              <p className="mt-1 text-xs font-semibold text-amber-800 dark:text-amber-200">
+                Note: Pichle din ke {tripOlderOpenCount} khule orders bhi hain — wo Order Queue tab mein dikhenge.
+              </p>
+            )}
+          </div>
+          {tripOpen.length === 0 ? (
+            <p className="rounded-2xl bg-white p-6 text-center text-sm text-slate-500 dark:bg-[#14211a]">
+              {tripDeliveredCount > 0 ? 'Aaj ki saari deliveries ho gayi.' : 'Aaj koi delivery nahi hai.'}
+            </p>
+          ) : (
+            tripGroups.map((g) => (
+              <div key={g.area} className="space-y-3">
+                <div className="flex items-center justify-between rounded-2xl bg-emerald-700 px-4 py-2.5 text-white">
+                  <span className="flex items-center gap-1.5 text-sm font-extrabold"><MapPin size={15} /> {g.area}</span>
+                  <span className="text-xs font-bold">{g.orders.length} orders · {g.totalItems} items</span>
+                </div>
+                {g.orders.map((o) => (
+                  <TripOrderCard key={o.id} o={o} products={products} mapsHrefFor={mapsHrefFor} onDelivered={(order) => setStatusTarget({ order, action: 'Delivered' })} />
+                ))}
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       {/* --- Live Order Queue --- */}
       {tab === 'orders' && (
