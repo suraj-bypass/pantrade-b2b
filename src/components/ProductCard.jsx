@@ -34,9 +34,9 @@ export default function ProductCard({ sku, index = 0, onQuickView, onNeedAuth })
         }
       }}
       tabIndex={0}
-      className="relative cursor-pointer overflow-hidden rounded-2xl border border-emerald-900/10 bg-white shadow-sm dark:border-white/10 dark:bg-[#14211a]"
+      className="relative cursor-pointer overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-sm"
     >
-      <div className="relative h-28">
+      <div className="relative h-32">
         <ProductVisual sku={sku} locked={locked} />
         <span className="absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">
           {sku.catLabel}
@@ -54,10 +54,10 @@ export default function ProductCard({ sku, index = 0, onQuickView, onNeedAuth })
         )}
       </div>
       <div className="p-3">
-        <h3 className="text-sm font-bold leading-tight text-slate-900 dark:text-white">
+        <h3 className="text-sm font-bold leading-tight text-slate-900">
           {locked ? 'Tobacco SKU — Locked' : sku.name}
         </h3>
-        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+        <p className="mt-0.5 text-xs text-slate-500">
           {sku.pack} · HSN {sku.hsn}
         </p>
         {locked ? (
@@ -67,7 +67,7 @@ export default function ProductCard({ sku, index = 0, onQuickView, onNeedAuth })
         ) : (
           <>
             <div className="mt-2 flex items-baseline gap-1.5">
-              <span className="text-base font-extrabold text-emerald-800 dark:text-emerald-300">
+              <span className="text-base font-extrabold text-emerald-800">
                 {inr(lineTotals(sku, 1).rate)}
               </span>
               <span className="text-xs text-slate-400 line-through">{inr(sku.rspMrp)}</span>
@@ -82,7 +82,7 @@ export default function ProductCard({ sku, index = 0, onQuickView, onNeedAuth })
           {locked ? (
             <button
               onClick={onNeedAuth}
-              className="w-full rounded-xl bg-slate-800 py-2 text-xs font-bold text-white"
+              className="w-full rounded-xl bg-emerald-700 py-2 text-xs font-bold text-white shadow-sm"
             >
               Login karke Unlock karein
             </button>
@@ -94,15 +94,15 @@ export default function ProductCard({ sku, index = 0, onQuickView, onNeedAuth })
               {t(lang, 'add')}
             </button>
           ) : (
-            <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-1 py-1 dark:bg-emerald-900/40">
+            <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-1 py-1">
               <button
                 aria-label="Kam karein"
                 onClick={() => decrementQty(sku.id)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-emerald-800 shadow-sm active:scale-90 dark:bg-slate-800 dark:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-emerald-800 shadow-sm active:scale-90"
               >
                 <Minus size={16} />
               </button>
-              <span className="text-sm font-extrabold text-emerald-900 dark:text-white">
+              <span className="text-sm font-extrabold text-emerald-900">
                 {qty} {sku.packUnit}
               </span>
               <button

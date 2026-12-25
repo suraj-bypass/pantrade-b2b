@@ -47,7 +47,7 @@ export function useLogoAdminTap() {
 export function TopTabBar() {
   const { lang } = useStore()
   const link = ({ isActive }) =>
-    `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-bold ${isActive ? 'bg-emerald-700 text-white shadow' : 'bg-white text-slate-600 dark:bg-[#14211a] dark:text-slate-300'}`
+    `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-bold ${isActive ? 'bg-emerald-700 text-white shadow' : 'border border-slate-200 bg-white text-slate-600'}`
   return (
     <nav aria-label="Main tabs" className="no-scrollbar flex items-center gap-2 overflow-x-auto">
       <NavLink to="/" end className={link}><Store size={15} /> {t(lang, 'catalog')}</NavLink>
@@ -70,11 +70,11 @@ export function LangToggle() {
       }}
       aria-label="Language badlein — Hinglish / Hindi"
       title="Language: Hinglish / हिंदी"
-      className="flex shrink-0 items-center gap-1 rounded-full border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-extrabold text-slate-700 sm:px-2.5 sm:py-2 sm:text-xs dark:border-white/20 dark:bg-[#14211a] dark:text-white"
+      className="flex shrink-0 items-center gap-1 rounded-full border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-extrabold text-slate-700 sm:px-2.5 sm:py-2 sm:text-xs"
     >
-      <span className={lang === 'hi' ? 'text-emerald-700 dark:text-emerald-300' : 'opacity-50'}>A</span>
+      <span className={lang === 'hi' ? 'text-emerald-700' : 'opacity-50'}>A</span>
       <span className="opacity-40">/</span>
-      <span className={lang === 'dev' ? 'text-emerald-700 dark:text-emerald-300' : 'opacity-50'}>अ</span>
+      <span className={lang === 'dev' ? 'text-emerald-700' : 'opacity-50'}>अ</span>
     </button>
   )
 }
@@ -87,10 +87,10 @@ export function AuthButtons() {
   if (session) return null
   return (
     <>
-      <button onClick={() => openAuth('login')} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 sm:px-2.5 sm:py-2 sm:text-xs dark:border-white/20 dark:bg-[#14211a] dark:text-white">
+      <button onClick={() => openAuth('login')} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 sm:px-3 sm:py-2 sm:text-xs">
         <LogIn size={13} /> {t(lang, 'login')}
       </button>
-      <button onClick={() => openAuth('signup')} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-700 px-2.5 py-1.5 text-[11px] font-bold text-white sm:px-2.5 sm:py-2 sm:text-xs">
+      <button onClick={() => openAuth('signup')} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-700 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm sm:px-3 sm:py-2 sm:text-xs">
         <UserPlus size={13} /> {t(lang, 'signup')}
       </button>
     </>
@@ -130,19 +130,19 @@ function InstallBanner() {
   if (!deferred || dismissed || window.matchMedia('(display-mode: standalone)').matches) return null
   return (
     <div className="fixed bottom-20 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2">
-      <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="flex items-center gap-3 rounded-2xl bg-emerald-800 p-3 text-white shadow-xl">
+      <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl">
         <img src="/icon-192.png" alt="" className="h-10 w-10 shrink-0 rounded-xl" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-extrabold">PanTrade B2B — App Install Karein</p>
-          <p className="text-xs opacity-80">Home screen par add karein, asli app ki tarah chalega.</p>
+          <p className="text-xs text-slate-500">Home screen par add karein, asli app ki tarah chalega.</p>
         </div>
         <button
           onClick={async () => { deferred.prompt(); await deferred.userChoice.catch(() => {}); setDeferred(null) }}
-          className="flex shrink-0 items-center gap-1 rounded-xl bg-white px-3 py-2 text-xs font-extrabold text-emerald-800"
+          className="flex shrink-0 items-center gap-1 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-extrabold text-white"
         >
           <Download size={14} /> Install
         </button>
-        <button onClick={() => setDismissed(true)} aria-label="Band karein" className="shrink-0 text-lg leading-none opacity-70">×</button>
+        <button onClick={() => setDismissed(true)} aria-label="Band karein" className="shrink-0 text-lg leading-none text-slate-400">×</button>
       </motion.div>
     </div>
   )

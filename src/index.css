@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/* Light theme only: the `dark:` variant now only applies inside a `.dark`
+   ancestor, which this app never adds — so no dark mode can ever kick in
+   from the OS preference. (Previously Tailwind's default dark variant
+   followed prefers-color-scheme and the whole homepage went dark.) */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-brand: #0b5c3f;
   --color-brand-dark: #083f2c;
@@ -14,11 +20,12 @@ html {
   min-height: 100%;
   overflow-x: clip;
   overflow-y: auto;
+  color-scheme: light;
 }
 body {
   font-family: var(--font-sans);
-  background: #f2f5f1;
-  color: #14231b;
+  background: #f8fafc;
+  color: #0f172a;
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
   overflow-x: clip;
@@ -35,12 +42,6 @@ body {
 }
 img, svg, video {
   max-width: 100%;
-}
-@media (prefers-color-scheme: dark) {
-  body {
-    background: #0b1410;
-    color: #edf5ef;
-  }
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;

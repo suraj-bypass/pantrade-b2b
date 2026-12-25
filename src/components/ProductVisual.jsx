@@ -56,7 +56,7 @@ export default function ProductVisual({ sku, locked = false, size = 'md' }) {
 
   if (sku.imageUrl && !imgFailed) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-white via-slate-50 to-slate-200 p-2 dark:from-white/95 dark:via-white/90 dark:to-slate-300">
+      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-white via-slate-50 to-slate-200 p-2">
         <img
           src={sku.imageUrl}
           alt={sku.name}
