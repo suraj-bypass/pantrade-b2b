@@ -3,7 +3,7 @@ import { lazy, Suspense, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { LogOut, Search, ShoppingCart } from 'lucide-react'
 import { useStore } from '../lib/store'
-import { TopTabBar, useLogoAdminTap } from '../App'
+import { AuthButtons, LangToggle, TopTabBar, useLogoAdminTap } from '../App'
 import { CATEGORIES } from '../lib/seed'
 import { inr } from '../lib/money'
 import { t } from '../lib/i18n'
@@ -58,22 +58,24 @@ export default function RetailerApp() {
       {/* Header */}
       <header className="sticky top-0 z-30 -mx-3 bg-[#f2f5f1]/90 px-3 py-3 backdrop-blur sm:-mx-4 sm:px-4 dark:bg-[#0b1410]/90">
         <div className="flex items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0 flex-1">
             {/* onPointerDown (not onClick): touch taps can be swallowed by
                 double-tap-zoom handling, which made the 5-tap shortcut fail. */}
-            <h1 onPointerDown={onLogoTap} className="cursor-pointer select-none text-xl font-extrabold leading-none text-emerald-900 dark:text-emerald-200">PanTrade <span className="text-amber-600">B2B</span></h1>
-            <p className="mt-0.5 text-[11px] font-semibold text-slate-500">{t(lang, 'subtitle')}</p>
+            <h1 onPointerDown={onLogoTap} className="cursor-pointer select-none truncate text-lg font-extrabold leading-none text-emerald-900 sm:text-xl dark:text-emerald-200">PanTrade <span className="text-amber-600">B2B</span></h1>
+            <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-500">{t(lang, 'subtitle')}</p>
           </div>
-          <div className="flex items-center gap-2">
-            {demoMode && <span className="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">DEMO MODE</span>}
-            {/* Logged-out: Login/Sign Up buttons TopTabBar mein hain. Yahan sirf logged-in shop name + Logout. */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {demoMode && <span className="hidden min-[420px]:inline-flex rounded-full bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">DEMO MODE</span>}
+            {/* Logged-out: Login/Sign Up + lang toggle yahin header mein — scrollable tab row se bahar, 390px par hamesha visible. Logged-in: shop name + Logout + lang toggle. */}
+            <AuthButtons />
             {session && (
-              <button onClick={() => setLogoutConfirm(true)} className="flex max-w-[12rem] items-center gap-1 rounded-full bg-slate-900 px-3 py-2 text-xs font-bold text-white dark:bg-white dark:text-slate-900" title={session.shopName}>
+              <button onClick={() => setLogoutConfirm(true)} className="flex max-w-[8rem] items-center gap-1 rounded-full bg-slate-900 px-2.5 py-1.5 text-[11px] font-bold text-white sm:max-w-[12rem] sm:px-3 sm:py-2 sm:text-xs dark:bg-white dark:text-slate-900" title={session.shopName}>
                 <LogOut size={14} className="shrink-0" />
                 {/* Full shop name (was truncated to 12 chars) — wraps to 2 lines. */}
                 <span className="break-words text-left leading-tight line-clamp-2">{session.shopName || t(lang, 'logout')}</span>
               </button>
             )}
+            <LangToggle />
           </div>
         </div>
         <div className="relative mt-3">

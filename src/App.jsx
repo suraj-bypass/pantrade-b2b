@@ -45,42 +45,55 @@ export function useLogoAdminTap() {
 }
 
 export function TopTabBar() {
-  const { lang, setLang, showToast, session, openAuth } = useStore()
+  const { lang } = useStore()
   const link = ({ isActive }) =>
     `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-bold ${isActive ? 'bg-emerald-700 text-white shadow' : 'bg-white text-slate-600 dark:bg-[#14211a] dark:text-slate-300'}`
   return (
     <nav aria-label="Main tabs" className="no-scrollbar flex items-center gap-2 overflow-x-auto">
       <NavLink to="/" end className={link}><Store size={15} /> {t(lang, 'catalog')}</NavLink>
       <NavLink to="/orders" className={link}><ReceiptText size={15} /> {t(lang, 'ordersKhata')}</NavLink>
-      {/* Logged-out: compact Login + Sign Up (390px par bina overlap — row scroll hoti hai). Logged-in: kuch nahi (shop name + Logout header mein dikhta hai). */}
-      <span className="ml-auto flex shrink-0 items-center gap-1.5">
-        {!session && (
-          <>
-            <button onClick={() => openAuth('login')} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 dark:border-white/20 dark:bg-[#14211a] dark:text-white">
-              <LogIn size={13} /> {t(lang, 'login')}
-            </button>
-            <button onClick={() => openAuth('signup')} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-700 px-2.5 py-2 text-xs font-bold text-white">
-              <UserPlus size={13} /> {t(lang, 'signup')}
-            </button>
-          </>
-        )}
-      <button
-        onClick={() => {
-          const next = lang === 'dev' ? 'hi' : 'dev'
-          setLang(next)
-          // Unmistakable feedback — the toggle must visibly do something.
-          showToast(next === 'dev' ? 'Hindi mein badal gaya' : 'Hinglish mein badal gaya')
-        }}
-        aria-label="Language badlein — Hinglish / Hindi"
-        title="Language: Hinglish / हिंदी"
-        className="flex shrink-0 items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-2 text-xs font-extrabold text-slate-700 dark:border-white/20 dark:bg-[#14211a] dark:text-white"
-      >
-        <span className={lang === 'hi' ? 'text-emerald-700 dark:text-emerald-300' : 'opacity-50'}>A</span>
-        <span className="opacity-40">/</span>
-        <span className={lang === 'dev' ? 'text-emerald-700 dark:text-emerald-300' : 'opacity-50'}>अ</span>
-      </button>
-      </span>
     </nav>
+  )
+}
+
+// Language toggle — always visible in the main header (never inside the
+// scrollable tab row, where it scrolled off-screen on narrow phones).
+export function LangToggle() {
+  const { lang, setLang, showToast } = useStore()
+  return (
+    <button
+      onClick={() => {
+        const next = lang === 'dev' ? 'hi' : 'dev'
+        setLang(next)
+        // Unmistakable feedback — the toggle must visibly do something.
+        showToast(next === 'dev' ? 'Hindi mein badal gaya' : 'Hinglish mein badal gaya')
+      }}
+      aria-label="Language badlein — Hinglish / Hindi"
+      title="Language: Hinglish / हिंदी"
+      className="flex shrink-0 items-center gap-1 rounded-full border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-extrabold text-slate-700 sm:px-2.5 sm:py-2 sm:text-xs dark:border-white/20 dark:bg-[#14211a] dark:text-white"
+    >
+      <span className={lang === 'hi' ? 'text-emerald-700 dark:text-emerald-300' : 'opacity-50'}>A</span>
+      <span className="opacity-40">/</span>
+      <span className={lang === 'dev' ? 'text-emerald-700 dark:text-emerald-300' : 'opacity-50'}>अ</span>
+    </button>
+  )
+}
+
+// Logged-out: compact Login (ghost) + Sign Up (solid). Always visible in
+// the main header — never inside the scrollable tab row. Logged-in: renders
+// nothing (shop name + Logout live in the RetailerApp header).
+export function AuthButtons() {
+  const { lang, session, openAuth } = useStore()
+  if (session) return null
+  return (
+    <>
+      <button onClick={() => openAuth('login')} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 sm:px-2.5 sm:py-2 sm:text-xs dark:border-white/20 dark:bg-[#14211a] dark:text-white">
+        <LogIn size={13} /> {t(lang, 'login')}
+      </button>
+      <button onClick={() => openAuth('signup')} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-700 px-2.5 py-1.5 text-[11px] font-bold text-white sm:px-2.5 sm:py-2 sm:text-xs">
+        <UserPlus size={13} /> {t(lang, 'signup')}
+      </button>
+    </>
   )
 }
 

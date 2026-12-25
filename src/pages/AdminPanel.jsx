@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react'
 import { Banknote, Ban, Check, FileDown, ImagePlus, Lock, MapPin, MessageCircle, Package, Phone, Plus, Trash2, Truck, Upload } from 'lucide-react'
 import { useStore } from '../lib/store'
-import { TopTabBar } from '../App'
+import { AuthButtons, LangToggle, TopTabBar } from '../App'
 import { ADMIN_ACTION_TO_STATUS, LOW_STOCK_THRESHOLD, NEXT_ADMIN_ACTION } from '../lib/seed'
 import { buildCsvTemplate, buildJsonTemplate, parseImportText } from '../lib/import'
 import { inr, ownerProfit } from '../lib/money'
@@ -301,6 +301,11 @@ export default function AdminPanel() {
       <div className="mx-auto min-h-screen w-full max-w-md px-4 pb-24">
         {/* Sticky tab bar directly under the top header */}
         <div className="sticky top-0 z-30 -mx-4 bg-[#f2f5f1]/90 px-4 py-2 backdrop-blur dark:bg-[#0b1410]/90">
+          {/* Auth buttons + lang toggle yahin — scrollable tab row se bahar. */}
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="truncate text-sm font-extrabold text-emerald-900 dark:text-emerald-200">PanTrade <span className="text-amber-600">B2B</span></span>
+            <span className="flex shrink-0 items-center gap-1.5"><AuthButtons /><LangToggle /></span>
+          </div>
           <TopTabBar />
         </div>
         <div className="flex min-h-[70vh] flex-col items-center justify-center">
@@ -374,6 +379,11 @@ export default function AdminPanel() {
     <div className="mx-auto min-h-screen w-full max-w-5xl px-3 pb-24 sm:px-4">
       {/* Sticky tab bar directly under the top header */}
       <div className="sticky top-0 z-30 -mx-3 bg-[#f2f5f1]/90 px-3 py-2 backdrop-blur sm:-mx-4 sm:px-4 dark:bg-[#0b1410]/90">
+        {/* Auth buttons + lang toggle yahin — scrollable tab row se bahar. */}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="truncate text-sm font-extrabold text-emerald-900 dark:text-emerald-200">PanTrade <span className="text-amber-600">B2B</span></span>
+          <span className="flex shrink-0 items-center gap-1.5"><AuthButtons /><LangToggle /></span>
+        </div>
         <TopTabBar />
       </div>
       <h1 className="pt-3 text-xl font-extrabold text-emerald-900 dark:text-emerald-200">Owner Admin Panel</h1>

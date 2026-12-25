@@ -13,7 +13,7 @@
      fallback, so they stay fresh but still work offline.
    Bump CACHE on every release so old caches are deleted on activate.
    Never intercepts Firebase / Google / WhatsApp (cross-origin) calls. */
-const CACHE = 'pantrade-b2b-v10'
+const CACHE = 'pantrade-b2b-v11'
 const CORE = [
   '/',
  '/index.html',
