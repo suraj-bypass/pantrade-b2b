@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { DEMO_MODE, ADMIN_USERNAME, ADMIN_PASSWORD_SHA256, isFirebaseReady, loadFirebase } from './firebase'
 import { LANG_KEY } from './i18n'
 import { SEED_PRODUCTS, SEED_RETAILERS, ADMIN_ACTION_TO_STATUS } from './seed'
+import { findRetailer, hashPassword, isValidEmail, isValidPhone, normalizePhone } from './passwords'
 import { cartTotals, lineTotals } from './money'
 
 const LS_KEY = 'pantrade_react_v2'
@@ -100,7 +101,7 @@ function mergeRows(localRows, remoteRows, field) {
 // stale data.
 function normalizeRetailer(r) {
   if (!r || typeof r !== 'object') return r
-  const { kycStatus: _kyc, ...rest } = r
+  const { kycStatus: _kyc, password: _pw, ...rest } = r
   const blocked = rest.blocked === true
   return { ...rest, blocked, tobaccoEligible: !blocked }
 }
@@ -183,7 +184,9 @@ export function StoreProvider({ children }) {
       costs,
       carts: savedCarts,
       orders: Array.isArray(saved.orders) ? saved.orders : [],
-      retailers: Array.isArray(saved.retailers) && saved.retailers.length ? saved.retailers.map(normalizeRetailer) : base.retailers,
+      retailers: (Array.isArray(saved.retailers) && saved.retailers.length ? saved.retailers : base.retailers)
+        .filter((r) => r?.id !== 'RET-DEMO-01' && r?.id !== 'RET-DEMO-02')
+        .map(normalizeRetailer),
       cart,
       session: session0,
       lastOrder: saved.lastOrder || null,
@@ -193,6 +196,10 @@ export function StoreProvider({ children }) {
     }
   })
   const [toast, setToast] = useState('')
+  // Auth modal state (store-driven so TopTabBar on any page can open it)
+  const [authModal, setAuthModal] = useState({ open: false, tab: 'login' })
+  const openAuth = useCallback((tab) => setAuthModal({ open: true, tab: tab === 'signup' ? 'signup' : 'login' }), [])
+  const closeAuth = useCallback(() => setAuthModal((m) => ({ ...m, open: false })), [])
   const [fbLive, setFbLive] = useState(false)
   // Language toggle (Hinglish <-> Devanagari), persisted.
   const [lang, setLangState] = useState(() => {
@@ -447,75 +454,120 @@ export function StoreProvider({ children }) {
     } catch { /* local profile already saved */ }
   }, [])
 
-  const verifyOtp = useCallback(async (phone, code, confirmation, profile) => {
-    if (DEMO_MODE || !confirmation) {
-      if (code !== DEMO_OTP) throw new Error('Galat OTP — Demo code 123456 hai.')
-      const existing = state.retailers.find((r) => r.phone === phone)
-      // Login-to-Unlock: a successful OTP login auto-unlocks tobacco —
-      // no owner approval wait. Only a blocked retailer stays locked.
-      // Any-phone login: the ENTERED shop name always wins — a returning
-      // retailer is never overridden by an old/preset record (earlier bug:
-      // phone 9876543210 always showed preset 'Demo Paan Bhandar' even when
-      // a different shop name was entered).
-      const blocked = existing?.blocked === true
-      const enteredName = (profile?.shopName || '').trim()
-      const user = existing
-        ? {
-            ...existing,
-            shopName: enteredName || existing.shopName,
-            tradeId: (profile?.tradeId || '').trim() || existing.tradeId || '',
-            declared18: !!profile?.declared18,
-            declared100Yard: !!profile?.declared100Yard,
-            tobaccoEligible: !blocked, blocked,
-          }
-        : { id: `RET-${phone}`, phone, shopName: enteredName || 'Meri Dukaan', tradeId: (profile?.tradeId || '').trim(), declared18: !!profile?.declared18, declared100Yard: !!profile?.declared100Yard, tobaccoEligible: true, blocked: false, createdAt: Date.now() }
-      // One setState sets session + retailers together, so the catalog
-      // re-renders unlocked immediately — no page refresh needed. The
-      // persist effect writes the same state to localStorage right away.
-      // Per-retailer cart (bug fix): stash the outgoing account's cart
-      // under its phone, then load THIS phone's own cart (or empty). A
-      // guest's cart carries over only if the new account has no saved cart.
-      setState((s) => {
-        const oldKey = s.session?.phone || 'guest'
-        const hadSession = !!s.session
-        const carts = { ...s.carts, [oldKey]: s.cart }
-        const nextCart = (hadSession || carts[phone] !== undefined) ? (carts[phone] || {}) : s.cart
-        return {
-          ...s,
-          session: user,
-          retailers: existing ? s.retailers.map((r) => (r.id === user.id || r.phone === phone) ? user : r) : [...s.retailers, user],
-          cart: nextCart,
-          carts: { ...carts, [phone]: nextCart },
-        }
-      })
-      persistRetailer(user)
-      return user
+  // --- password auth (OTP login hata diya gaya — login ab password se) ---
+  // Hash = SHA-256(phone + ':' + password). Plaintext password kabhi save
+  // nahi hota — na localStorage mein, na Firestore mein. Sign-up par hash
+  // retailer record mein jata hai (local + Firestore best-effort via
+  // persistRetailer). Login par hash compare hota hai. Firebase Auth
+  // session is flow mein use nahi hota (SMS/Blaze band hai) — isiliye
+  // Live Mode mein bhi login local hash se hota hai, jaise pehle fallback
+  // OTP mode mein orders local save hote the.
+  // Cart swap helper (login/signup dono mein same): outgoing account ki
+  // cart uske phone par stash karo, naye account ki apni cart load karo
+  // (guest cart tabhi carry hoti hai jab naye account ki koi saved cart na ho).
+  const swapCartFor = (s, phone) => {
+    const oldKey = s.session?.phone || 'guest'
+    const hadSession = !!s.session
+    const carts = { ...s.carts, [oldKey]: s.cart }
+    const nextCart = (hadSession || carts[phone] !== undefined) ? (carts[phone] || {}) : s.cart
+    return { carts, nextCart }
+  }
+
+  const signUp = useCallback(async (profile) => {
+    const shopName = String(profile?.shopName || '').trim()
+    const ownerName = String(profile?.ownerName || '').trim()
+    const email = String(profile?.email || '').trim().toLowerCase()
+    const phone = normalizePhone(profile?.phone)
+    const password = String(profile?.password || '')
+    const confirmPassword = String(profile?.confirmPassword || '')
+    if (!shopName) throw new Error('Dukaan ka naam likhna zaroori hai.')
+    if (!isValidPhone(phone)) throw new Error('Sahi 10-digit mobile number daalein (6 se 9 se shuru).')
+    if (email && !isValidEmail(email)) throw new Error('Sahi email daalein (jaise naam@gmail.com).')
+    if (password.length < 6) throw new Error('Password kam se kam 6 characters ka hona chahiye.')
+    if (password !== confirmPassword) throw new Error('Dono password ek jaise nahi hain.')
+    if (!profile?.declared18 || !profile?.declared100Yard) throw new Error('Dono declarations tick karna zaroori hai (18+ aur school se 100-yard doori).')
+    if (state.retailers.some((r) => r.phone === phone)) {
+      throw new Error('Is number par account pehle se hai — Login karein ya Forgot Password use karein.')
     }
-    const result = await confirmation.confirm(code)
-    const enteredName = (profile?.shopName || '').trim()
+    const passwordHash = await hashPassword(phone, password)
     const user = {
-      id: result.user.uid, phone,
-      shopName: enteredName || 'Meri Dukaan', tradeId: (profile?.tradeId || '').trim(),
-      declared18: !!profile?.declared18, declared100Yard: !!profile?.declared100Yard,
-      tobaccoEligible: true, blocked: false, createdAt: Date.now(),
+      id: `RET-${phone}`, phone, shopName, ownerName, email,
+      tradeId: '', declared18: true, declared100Yard: true,
+      tobaccoEligible: true, blocked: false, passwordHash, createdAt: Date.now(),
     }
+    // Auto-login: ek hi setState mein session + retailers set karo, taaki
+    // catalog turant unlock ho jaye — bina refresh ke saare tobacco SKUs khul jayein.
+    // (Session mein hash nahi rakha jata — hash sirf retailers record mein rehta hai.)
     setState((s) => {
-      const oldKey = s.session?.phone || 'guest'
-      const hadSession = !!s.session
-      const carts = { ...s.carts, [oldKey]: s.cart }
-      const nextCart = (hadSession || carts[phone] !== undefined) ? (carts[phone] || {}) : s.cart
+      const { carts, nextCart } = swapCartFor(s, phone)
+      const { passwordHash: _h, ...sessionUser } = user
       return {
         ...s,
-        session: user,
-        retailers: s.retailers.some((r) => r.phone === phone)
-          ? s.retailers.map((r) => (r.phone === phone ? { ...r, ...user, id: r.id } : r))
-          : [...s.retailers, user],
+        session: sessionUser,
+        retailers: [...s.retailers, user],
         cart: nextCart,
         carts: { ...carts, [phone]: nextCart },
       }
     })
     persistRetailer(user)
     return user
+  }, [state.retailers, persistRetailer])
+
+  const loginWithPassword = useCallback(async (identifier, password) => {
+    const retailer = findRetailer(state.retailers, identifier)
+    if (!retailer) throw new Error('Is number/email par account nahi hai — pehle Sign Up karein.')
+    if (retailer.blocked === true) throw new Error('Aapka account block hai — owner se sampark karein.')
+    if (!retailer.passwordHash) {
+      throw new Error('Is account ka password abhi set nahi hai — Forgot Password se naya password banayein.')
+    }
+    const hash = await hashPassword(retailer.phone, password)
+    if (hash !== retailer.passwordHash) throw new Error('Galat password, dobara try karein.')
+    const { passwordHash: _h, ...sessionUser } = retailer
+    const user = { ...sessionUser, tobaccoEligible: true }
+    setState((s) => {
+      const { carts, nextCart } = swapCartFor(s, retailer.phone)
+      return {
+        ...s,
+        session: user,
+        retailers: s.retailers.map((r) => (r.phone === retailer.phone ? { ...r, tobaccoEligible: true } : r)),
+        cart: nextCart,
+        carts: { ...carts, [retailer.phone]: nextCart },
+      }
+    })
+    return user
+  }, [state.retailers])
+
+  // Forgot Password: registered mobile/email -> OTP -> naya password.
+  // OTP wahi requestOtp hai (Demo Mode mein 123456; Live Mode mein SMS try
+  // karke Demo OTP fallback). Reset ke baad auto-login NAHI hota — user
+  // naye password se Login tab par login karta hai.
+  const requestForgotOtp = useCallback(async (identifier) => {
+    const retailer = findRetailer(state.retailers, identifier)
+    if (!retailer) throw new Error('Is number/email par account nahi hai — pehle Sign Up karein.')
+    const res = await requestOtp(retailer.phone)
+    return { phone: retailer.phone, ...res }
+  }, [state.retailers, requestOtp])
+
+  const verifyForgotOtp = useCallback(async (code, confirmation) => {
+    if (confirmation) {
+      await confirmation.confirm(String(code || ''))
+      return true
+    }
+    if (String(code || '') !== DEMO_OTP) throw new Error('Galat OTP — Demo code 123456 hai.')
+    return true
+  }, [])
+
+  const resetPassword = useCallback(async (phone, newPassword, confirmPassword) => {
+    const cleanPhone = normalizePhone(phone)
+    if (String(newPassword || '').length < 6) throw new Error('Password kam se kam 6 characters ka hona chahiye.')
+    if (newPassword !== confirmPassword) throw new Error('Dono password ek jaise nahi hain.')
+    const retailer = (state.retailers || []).find((r) => r.phone === cleanPhone)
+    if (!retailer) throw new Error('Is number par account nahi hai — pehle Sign Up karein.')
+    const passwordHash = await hashPassword(cleanPhone, newPassword)
+    const updated = { ...retailer, passwordHash }
+    setState((s) => ({ ...s, retailers: s.retailers.map((r) => (r.phone === cleanPhone ? updated : r)) }))
+    persistRetailer(updated)
+    return true
   }, [state.retailers, persistRetailer])
 
   const logout = useCallback(() => {
@@ -805,7 +857,8 @@ export function StoreProvider({ children }) {
     delivery: state.delivery, saveDelivery,
     toast, showToast,
     setQty, addToCart, decrementQty, clearCart,
-    requestOtp, verifyOtp, logout, loginAsAdmin,
+    requestOtp, signUp, loginWithPassword, requestForgotOtp, verifyForgotOtp, resetPassword,
+    authModal, openAuth, closeAuth, logout, loginAsAdmin,
     placeOrder, repeatOrder, updateOrderStatus, cancelOrder, markPaymentReceived,
     updateProduct, addProduct, bulkImportProducts, deleteProduct, uploadProductPhoto, setRetailerBlocked,
   }

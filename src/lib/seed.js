@@ -130,10 +130,11 @@ export const SEED_PRODUCTS = [
   { id: 'SKU-PM-30', name: 'Baba Pan Masala', pack: 'Jar 60 Pouches', category: 'PAAN_MASALA', catLabel: 'Paan Masala', hsn: '21069030', packUnit: 'Jar', moq: 1, step: 1, rspMrp: 400, baseRate: 350, purchaseCost: 315, bulkThreshold: 50, bulkRate: 335, stock: 320, isTobacco: false },
 ]
 
-export const SEED_RETAILERS = [
-  { id: 'RET-DEMO-01', phone: '9876543210', shopName: 'Demo Paan Bhandar', tradeId: '', declared18: true, declared100Yard: true, tobaccoEligible: true, blocked: false, createdAt: Date.now() },
-  { id: 'RET-DEMO-02', phone: '9123456780', shopName: 'Demo General Store', tradeId: '', declared18: true, declared100Yard: true, tobaccoEligible: true, blocked: false, createdAt: Date.now() },
-]
+// Preset demo retailers HATA DIYE GAYE (Dec 2026): 'Demo Paan Bhandar' /
+// 'Demo General Store' kabhi-kabhi entered shop name ko override kar dete
+// the — ab Admin Retailers list mein sirf asli Sign Up wale retailers
+// dikhte hain, aur entered shop name hamesha jeetta hai.
+export const SEED_RETAILERS = []
 
 export const ORDER_STATUSES = ['Placed', 'Packed', 'Out for Delivery', 'Delivered']
 // NOTE: 'Accept' was removed — it mapped to 'Placed' (the status the order

@@ -1,7 +1,7 @@
 // PanTrade B2B — Retailer app (home): catalog, search, filters, Quick-View, cart.
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { LogIn, LogOut, Search, ShoppingCart } from 'lucide-react'
+import { LogOut, Search, ShoppingCart } from 'lucide-react'
 import { useStore } from '../lib/store'
 import { TopTabBar, useLogoAdminTap } from '../App'
 import { CATEGORIES } from '../lib/seed'
@@ -9,10 +9,11 @@ import { inr } from '../lib/money'
 import { t } from '../lib/i18n'
 import { DISTRIBUTOR_WHATSAPP } from '../lib/firebase'
 import ProductCard from '../components/ProductCard'
-import QuickView from '../components/QuickView'
-import AuthModal from '../components/AuthModal'
-import CartDrawer from '../components/CartDrawer'
-import ConfirmDialog from '../components/ConfirmDialog'
+// Code-splitting: modals load on demand only, so the main chunk stays < 500 KB.
+const AuthModal = lazy(() => import('../components/AuthModal'))
+const CartDrawer = lazy(() => import('../components/CartDrawer'))
+const QuickView = lazy(() => import('../components/QuickView'))
+const ConfirmDialog = lazy(() => import('../components/ConfirmDialog'))
 
 // Category id -> i18n key, so the language toggle visibly translates the chips.
 const CAT_KEY = {
@@ -25,7 +26,7 @@ const CAT_KEY = {
 }
 
 export default function RetailerApp() {
-  const { products, session, cart, totals, logout, demoMode, showToast, lang } = useStore()
+  const { products, session, cart, totals, logout, demoMode, showToast, lang, openAuth } = useStore()
   // NOTE: state must be declared BEFORE inquiryHref — it reads `query`.
   // (Phase 7 bug: inquiryHref was above useState, so `query` was in the
   // temporal dead zone and every first render threw
@@ -34,7 +35,6 @@ export default function RetailerApp() {
   const [query, setQuery] = useState('')
   const [cat, setCat] = useState('ALL')
   const [quickView, setQuickView] = useState(null)
-  const [authOpen, setAuthOpen] = useState(false)
   const [cartOpen, setCartOpen] = useState(false)
   const [logoutConfirm, setLogoutConfirm] = useState(false)
   // Hidden owner shortcut: 5 taps on the logo/title opens /admin.
@@ -66,15 +66,12 @@ export default function RetailerApp() {
           </div>
           <div className="flex items-center gap-2">
             {demoMode && <span className="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">DEMO MODE</span>}
-            {session ? (
+            {/* Logged-out: Login/Sign Up buttons TopTabBar mein hain. Yahan sirf logged-in shop name + Logout. */}
+            {session && (
               <button onClick={() => setLogoutConfirm(true)} className="flex max-w-[12rem] items-center gap-1 rounded-full bg-slate-900 px-3 py-2 text-xs font-bold text-white dark:bg-white dark:text-slate-900" title={session.shopName}>
                 <LogOut size={14} className="shrink-0" />
                 {/* Full shop name (was truncated to 12 chars) — wraps to 2 lines. */}
                 <span className="break-words text-left leading-tight line-clamp-2">{session.shopName || t(lang, 'logout')}</span>
-              </button>
-            ) : (
-              <button onClick={() => setAuthOpen(true)} className="flex items-center gap-1 rounded-full bg-emerald-700 px-3 py-2 text-xs font-bold text-white">
-                <LogIn size={14} /> {t(lang, 'login')}
               </button>
             )}
           </div>
@@ -109,7 +106,7 @@ export default function RetailerApp() {
         ) : (
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
             {filtered.map((sku, i) => (
-              <ProductCard key={sku.id} sku={sku} index={i} onQuickView={setQuickView} onNeedAuth={() => setAuthOpen(true)} />
+              <ProductCard key={sku.id} sku={sku} index={i} onQuickView={setQuickView} onNeedAuth={() => openAuth('login')} />
             ))}
           </div>
         )}
@@ -139,10 +136,13 @@ export default function RetailerApp() {
         )}
       </AnimatePresence>
 
-      <QuickView sku={quickView} onClose={() => setQuickView(null)} />
-      <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
-      <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} onNeedAuth={() => { setCartOpen(false); setAuthOpen(true) }} />
+      <Suspense fallback={null}>
+        <QuickView sku={quickView} onClose={() => setQuickView(null)} />
+        <AuthModal />
+        <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} onNeedAuth={() => { setCartOpen(false); openAuth('login') }} />
+      </Suspense>
       {/* Logout needs a confirm — an instant logout on a header tap is too easy to hit by accident. */}
+      <Suspense fallback={null}>
       <ConfirmDialog
         open={logoutConfirm}
         title={t(lang, 'logout')}
@@ -152,6 +152,7 @@ export default function RetailerApp() {
         onConfirm={() => { setLogoutConfirm(false); logout(); showToast('Logout ho gaya.') }}
         onCancel={() => setLogoutConfirm(false)}
       />
+      </Suspense>
     </div>
   )
 }

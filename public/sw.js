@@ -1,4 +1,4 @@
-/* PanTrade B2B — offline service worker (v9).
+/* PanTrade B2B — offline service worker (v10).
    Strategy:
    - HTML navigation (/, /index.html, any navigation request): NETWORK-FIRST.
      A fresh deploy is always tried from the network first, so a new release
@@ -13,7 +13,7 @@
      fallback, so they stay fresh but still work offline.
    Bump CACHE on every release so old caches are deleted on activate.
    Never intercepts Firebase / Google / WhatsApp (cross-origin) calls. */
-const CACHE = 'pantrade-b2b-v9'
+const CACHE = 'pantrade-b2b-v10'
 const CORE = [
   '/',
  '/index.html',
